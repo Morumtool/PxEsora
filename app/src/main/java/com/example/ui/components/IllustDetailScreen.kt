@@ -1,0 +1,628 @@
+package com.example.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.model.Author
+import com.example.data.model.Illust
+import com.example.ui.theme.PixivBlue
+import com.example.ui.theme.PixivGold
+import com.example.ui.theme.PixivPink
+import java.util.Locale
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun IllustDetailScreen(
+    illust: Illust,
+    isFollowed: Boolean,
+    relatedIllusts: List<Illust>,
+    onBack: () -> Unit,
+    onBookmarkToggle: () -> Unit,
+    onPrivateBookmark: () -> Unit,
+    onFollowToggle: () -> Unit,
+    onOpenAuthor: (Author) -> Unit,
+    onMuteAuthor: (Author) -> Unit,
+    onMuteTag: (String) -> Unit,
+    onSearchTag: (String) -> Unit,
+    onDownload: (pageIndex: Int) -> Unit,
+    onDownloadAll: () -> Unit,
+    onSetWallpaper: (pageIndex: Int) -> Unit,
+    onOpenRelated: (Illust) -> Unit,
+    onNotify: (String) -> Unit,
+    imageQuality: com.example.data.model.ImageQuality = com.example.data.model.ImageQuality.LARGE
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val totalPages = if (illust.pages.isNotEmpty()) illust.pages.size else 1
+    val pagerState = rememberPagerState(pageCount = { totalPages })
+
+    var showMuteAuthorDialog by remember { mutableStateOf(false) }
+    var selectedTagToMute by remember { mutableStateOf<String?>(null) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showFullScreen by remember { mutableStateOf(false) }
+
+    if (showFullScreen) {
+        FullScreenImageViewer(
+            illust = illust,
+            initialPage = pagerState.currentPage,
+            onClose = { showFullScreen = false },
+            onBookmarkToggle = onBookmarkToggle,
+            onDownloadPage = onDownload,
+            onDownloadAll = onDownloadAll,
+            onSetWallpaper = onSetWallpaper
+        )
+        return
+    }
+
+    if (showMuteAuthorDialog) {
+        AlertDialog(
+            onDismissRequest = { showMuteAuthorDialog = false },
+            icon = { Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("ユーザーを非表示にしますか？") },
+            text = {
+                Text("「${illust.author.name}」の作品はホーム、ランキング、検索結果から非表示になります（無制限・いつでも解除可能）。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMuteAuthorDialog = false
+                        onMuteAuthor(illust.author)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("非表示にする")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMuteAuthorDialog = false }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+
+    if (selectedTagToMute != null) {
+        val tagToMute = selectedTagToMute!!
+        AlertDialog(
+            onDismissRequest = { selectedTagToMute = null },
+            icon = { Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("タグ「$tagToMute」を非表示") },
+            text = {
+                Text("このタグが含まれる作品をすべてのフィードから非表示にします（無制限）。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        selectedTagToMute = null
+                        onMuteTag(tagToMute)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("非表示にする")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedTagToMute = null }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+
+    Scaffold(
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0.dp)
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Top App Bar
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showFullScreen = true },
+                        modifier = Modifier.testTag("detail_fullscreen_button")
+                    ) {
+                        Icon(Icons.Default.Fullscreen, contentDescription = "全画面表示")
+                    }
+
+                    IconButton(
+                        onClick = { onDownload(pagerState.currentPage) },
+                        modifier = Modifier.testTag("detail_download_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = "保存", tint = PixivBlue)
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "「${illust.title}」/「${illust.author.name}」のイラスト [pixiv]\nhttps://www.pixiv.net/artworks/${illust.id}"
+                                )
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "作品を共有"))
+                        }
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "共有")
+                    }
+
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "その他メニュー")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("非公開でブックマーク") },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = PixivPink) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onPrivateBookmark()
+                                }
+                            )
+                            if (totalPages > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("全${totalPages}ページを一括保存") },
+                                    leadingIcon = { Icon(Icons.Default.LibraryAddCheck, contentDescription = null, tint = PixivBlue) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onDownloadAll()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("壁紙に設定") },
+                                leadingIcon = { Icon(Icons.Default.Wallpaper, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onSetWallpaper(pagerState.currentPage)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("作品IDをコピー (${illust.id})") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("illust_id", illust.id.toString()))
+                                    onNotify("作品ID「${illust.id}」をコピーしました")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("pixiv公式ページで開く") },
+                                leadingIcon = { Icon(Icons.Default.OpenInBrowser, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    try {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://www.pixiv.net/artworks/${illust.id}")
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Artwork Pager (Tap image to open immersive Pixiv-style Full Screen Viewer!)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(illust.aspectRatio.coerceIn(0.6f, 1.8f))
+                    .background(Color.Black)
+                    .clickable { showFullScreen = true }
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
+                        when (imageQuality) {
+                            com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
+                            com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+                            com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
+                        }
+                    } else {
+                        when (imageQuality) {
+                            com.example.data.model.ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.largeUrl }
+                            com.example.data.model.ImageQuality.ORIGINAL -> illust.originalUrl.ifEmpty { illust.largeUrl }
+                            com.example.data.model.ImageQuality.LARGE -> illust.largeUrl
+                        }
+                    }
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(pageUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = illust.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (totalPages > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / $totalPages",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Artist Profile Row (Tap to open author's artwork list!)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clickable { onOpenAuthor(illust.author) },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        AsyncImage(
+                            model = illust.author.avatarUrl,
+                            contentDescription = illust.author.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = illust.author.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "@${illust.author.account} • タップで作品一覧",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = onFollowToggle,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFollowed) MaterialTheme.colorScheme.surfaceVariant else PixivBlue
+                            ),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Text(
+                                text = if (isFollowed) "フォロー中" else "フォロー",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isFollowed) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showMuteAuthorDialog = true }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Block,
+                                contentDescription = "ユーザーを非表示",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Artwork Metadata
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = illust.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onBookmarkToggle)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("detail_bookmark_button")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (illust.isBookmarked) PixivPink else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (illust.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    contentDescription = if (illust.isBookmarked) "ブックマーク解除" else "ブックマーク",
+                                    tint = if (illust.isBookmarked) Color.White else PixivPink,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = formatCount(illust.totalBookmarks),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (illust.isBookmarked) PixivPink else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Stats Row: Bookmarks, Likes, Views, Bookmark Rate, Resolution
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Star, contentDescription = null, tint = PixivGold, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(formatCount(illust.totalBookmarks), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Favorite, contentDescription = null, tint = PixivPink, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(formatCount(illust.totalLikes), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(formatCount(illust.totalViews), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+
+                    if (illust.totalViews > 0) {
+                        Text(
+                            text = "ブクマ率 ${String.format(Locale.US, "%.1f", illust.bookmarkRatePercent)}%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PixivBlue
+                        )
+                    }
+
+                    Text(
+                        text = "${illust.width}×${illust.height}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "ID: ${illust.id}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("illust_id", illust.id.toString()))
+                            onNotify("作品ID「${illust.id}」をコピーしました")
+                        }
+                    )
+
+                    if (illust.createDate.length >= 10) {
+                        Text(
+                            text = illust.createDate.substring(0, 10),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Clean HTML-parsed Caption (キャプション)
+                if (illust.caption.isNotEmpty()) {
+                    Text(
+                        text = "キャプション",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HtmlCaptionText(html = illust.caption)
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                // Interactive Tags Section
+                Text(
+                    text = "タグ（タップで検索・長押しでミュート）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    illust.tags.forEach { tag ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.combinedClickable(
+                                onClick = { onSearchTag(tag.name) },
+                                onLongClick = { selectedTagToMute = tag.name }
+                            )
+                        ) {
+                            Text(
+                                text = "#${tag.name}",
+                                fontSize = 12.sp,
+                                color = PixivBlue,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Related Works (関連作品)
+                if (relatedIllusts.isNotEmpty()) {
+                    Text(
+                        text = "関連作品",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        relatedIllusts.forEach { rel ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenRelated(rel) }
+                            ) {
+                                AsyncImage(
+                                    model = rel.squareMediumUrl,
+                                    contentDescription = rel.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(32.dp))
+            }
+        }
+    }
+}

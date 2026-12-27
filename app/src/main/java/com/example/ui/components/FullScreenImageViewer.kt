@@ -1,0 +1,340 @@
+package com.example.ui.components
+
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.data.model.Illust
+import com.example.ui.theme.PixivBlue
+import com.example.ui.theme.PixivPink
+
+@Composable
+fun FullScreenImageViewer(
+    illust: Illust,
+    initialPage: Int = 0,
+    onClose: () -> Unit,
+    onBookmarkToggle: () -> Unit,
+    onDownloadPage: (Int) -> Unit,
+    onDownloadAll: () -> Unit,
+    onSetWallpaper: (Int) -> Unit
+) {
+    BackHandler { onClose() }
+
+    val context = LocalContext.current
+    val view = LocalView.current
+    val totalPages = if (illust.pages.isNotEmpty()) illust.pages.size else 1
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, totalPages - 1),
+        pageCount = { totalPages }
+    )
+    var showChrome by remember { mutableStateOf(true) }
+
+    // Immersive system bars toggle
+    DisposableEffect(showChrome) {
+        val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (controller != null) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (showChrome) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("fullscreen_image_viewer")
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
+                illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+            } else {
+                illust.originalUrl.ifEmpty { illust.largeUrl }
+            }
+
+            FullScreenZoomablePage(
+                imageUrl = pageUrl,
+                contentDescription = "${illust.title} - ${page + 1} / $totalPages",
+                onSingleTap = { showChrome = !showChrome }
+            )
+        }
+
+        // Top Bar
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("fullscreen_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "閉じる",
+                        tint = Color.White
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = illust.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = illust.author.name,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (totalPages > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / $totalPages",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Action Bar
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                IconButton(onClick = onBookmarkToggle) {
+                    Icon(
+                        imageVector = if (illust.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = "ブックマーク",
+                        tint = if (illust.isBookmarked) PixivPink else Color.White
+                    )
+                }
+
+                IconButton(onClick = { onDownloadPage(pagerState.currentPage) }) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "このページを保存",
+                        tint = PixivBlue
+                    )
+                }
+
+                if (totalPages > 1) {
+                    IconButton(onClick = onDownloadAll) {
+                        Icon(
+                            imageVector = Icons.Default.LibraryAddCheck,
+                            contentDescription = "全ページ保存",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                IconButton(onClick = { onSetWallpaper(pagerState.currentPage) }) {
+                    Icon(
+                        imageVector = Icons.Default.Wallpaper,
+                        contentDescription = "壁紙に設定",
+                        tint = Color.White
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "「${illust.title}」/「${illust.author.name}」のイラスト [pixiv]\nhttps://www.pixiv.net/artworks/${illust.id}"
+                            )
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "作品を共有"))
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "共有",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenZoomablePage(
+    imageUrl: String,
+    contentDescription: String?,
+    onSingleTap: () -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    val transformState = rememberTransformableState { zoomChange, offsetChange, _ ->
+        val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+        scale = newScale
+        offset = if (newScale > 1f) {
+            Offset(
+                x = (offset.x + offsetChange.x).coerceIn(-600f * (newScale - 1f), 600f * (newScale - 1f)),
+                y = (offset.y + offsetChange.y).coerceIn(-600f * (newScale - 1f), 600f * (newScale - 1f))
+            )
+        } else {
+            Offset.Zero
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (scale > 1.02f) Modifier.transformable(state = transformState) else Modifier)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onSingleTap() },
+                    onDoubleTap = {
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.6f
+                        }
+                    }
+                )
+            }
+    ) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(imageUrl)
+                .crossfade(true)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            loading = {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PixivBlue, modifier = Modifier.size(32.dp))
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                )
+        )
+    }
+}

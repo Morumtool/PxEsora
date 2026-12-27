@@ -1,0 +1,6 @@
+{
+  "name": "PxEsora",
+  "description": "PxEsora is a third-party Pixiv client with persistent settings, tag autocomplete, ID/title/user search, trending tags, manga tab, full-screen viewer, popularity sorting, and bookmark rate-limit protection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
