@@ -1,0 +1,14 @@
+{
+  "name": "pxesora-web",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Web port of PxEsora (third-party Pixiv client) with SSRF-safe API & image proxy. Not a PWA.",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node --check server.mjs && node --check worker/index.js && node --check public/config.js && node --check public/js/utils.js && node --check public/js/filters.js && node --check public/js/api.js && node --check public/js/components.js && node --check public/js/app.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
