@@ -258,7 +258,7 @@ async function handleOAuthExchange(request, env, corsHeaders) {
       const parsed = new URL(rawCode);
       code = parsed.searchParams.get('code') || rawCode;
     } catch {
-      const m = rawCode.match(/[?&]code=([^&\s]+)/);
+      const m = rawCode.match(/(?:^|[?&])code=([^&\s#]+)/);
       if (m) code = decodeURIComponent(m[1]);
     }
   }

@@ -1355,22 +1355,36 @@ function openLoginModal() {
     }
   };
 
+  const hasOauthHelper = () =>
+    document.documentElement.dataset.pxesoraOauthHelper === '1';
+
+  const waitForHelperArmed = () =>
+    new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.removeEventListener('pxesora-oauth-armed', finish);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 150);
+      window.addEventListener('pxesora-oauth-armed', finish, { once: true });
+      window.dispatchEvent(new CustomEvent('pxesora-oauth-start'));
+    });
+
   const openOAuthPopup = async () => {
     try {
       const url = await createPkceLoginUrl();
-      const width = 520;
-      const height = 740;
-      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
-      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
-      oauthPopup = window.open(
-        url,
-        'pxesora_pixiv_oauth',
-        `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
-      );
-      if (!oauthPopup) {
-        window.open(url, '_blank', 'noopener,noreferrer');
+      if (hasOauthHelper()) {
+        showToast('pixivログイン画面へ移動します...');
+        await waitForHelperArmed();
+        window.location.href = url;
+        return;
       }
-      showToast('ログイン完了後、リダイレクト先URLまたはcodeを貼り付けると自動で連携されます');
+      // Fallback without helper: open a normal tab so the address bar stays visible for copying
+      oauthPopup = window.open(url, '_blank');
+      showToast('ログイン後の白い画面のURLをコピーして貼り付けてください');
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1399,6 +1413,7 @@ function openLoginModal() {
     });
 
     if (selectedTab === 'oauth') {
+      const helperReady = hasOauthHelper();
       const codeInput = el('input', {
         className: 'text-input',
         type: 'text',
@@ -1420,60 +1435,87 @@ function openLoginModal() {
         }
       });
 
-      tabContent.appendChild(
-        el('div', { className: 'oauth-info-card' }, [
-          el('div', { className: 'oauth-info-title', textContent: 'OAuth 2.0 PKCE 認証（推奨）' }),
-          el('div', { textContent: '・パスワードはアプリに保存されません' }),
-          el('div', { textContent: '・認証トークンはブラウザメモリ内のみ保持（閉じるだけで消去）' }),
-          el('div', { textContent: '・ログインするとホーム・ランキング・ブックマークを自動同期します' }),
-          el('div', { textContent: '・Webブラウザの仕様上、ログイン後の別ドメインURLを自動取得できないため、URLを貼り付けるだけで自動連携＆ウィンドウ自動終了します' }),
-        ])
-      );
+      if (helperReady) {
+        tabContent.appendChild(
+          el('div', { className: 'oauth-info-card oauth-helper-active' }, [
+            el('div', { className: 'oauth-info-title', textContent: '自動復帰ヘルパー 有効' }),
+            el('div', { textContent: '下のボタンからログインすると、白い画面で止まらずそのまま自動で戻ります。' }),
+          ])
+        );
 
-      tabContent.appendChild(
-        el('button', {
-          className: 'primary-btn full-width',
-          type: 'button',
-          textContent: 'OAuth 2.0 でログイン（推奨）',
-          onClick: openOAuthPopup,
-        })
-      );
+        tabContent.appendChild(
+          el('button', {
+            className: 'primary-btn full-width',
+            type: 'button',
+            textContent: 'OAuth 2.0 でログイン（自動で戻る）',
+            onClick: openOAuthPopup,
+          })
+        );
+      } else {
+        tabContent.appendChild(
+          el('div', { className: 'oauth-info-card' }, [
+            el('div', { className: 'oauth-info-title', textContent: '白い画面で止まらず自動で戻るには（初回のみ）' }),
+            el('div', { textContent: 'pixivの仕様上、通常のブラウザだけではログイン後に白い画面で止まります。' }),
+            el('div', { textContent: 'Tampermonkey / Violentmonkey（PC）や Userscripts / Firefox（スマホ）に下のスクリプトを1回入れるだけで、アプリ版と同じように自動で戻ります。パスワード等は一切扱いません。' }),
+            el('a', {
+              className: 'primary-btn full-width oauth-helper-link',
+              href: './pxesora-oauth-redirect.user.js',
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              textContent: '自動復帰スクリプトをインストール',
+            }),
+            el('div', { style: 'font-size:11px;', textContent: '※インストール後にこのページを再読み込みすると「自動復帰ヘルパー 有効」になります。' }),
+          ])
+        );
 
-      tabContent.appendChild(
-        el('button', {
-          className: 'ghost-btn full-width',
-          type: 'button',
-          textContent: 'クリップボードから貼り付けて自動連携',
-          onClick: async () => {
-            try {
-              const text = (await navigator.clipboard.readText()).trim();
-              if (!text) {
-                showToast('クリップボードが空です', true);
-                return;
+        tabContent.appendChild(
+          el('button', {
+            className: 'ghost-btn full-width',
+            type: 'button',
+            textContent: 'ヘルパーなしでログイン（URLをコピー）',
+            onClick: openOAuthPopup,
+          })
+        );
+      }
+
+      const manualDetails = el('details', { className: 'oauth-manual-details' }, [
+        el('summary', { textContent: helperReady ? '手動でURLを貼り付ける場合' : 'ログイン後のURL貼り付け欄（手動連携）' }),
+        el('div', { className: 'oauth-manual-body' }, [
+          el('div', { style: 'font-size:11px;color:var(--text-muted);line-height:1.5;', textContent: '白い画面のアドレスバーのURL全体（callback?code=...）をコピーして貼り付けてください。' }),
+          el('button', {
+            className: 'ghost-btn full-width',
+            type: 'button',
+            textContent: 'クリップボードから貼り付けて自動連携',
+            onClick: async () => {
+              try {
+                const text = (await navigator.clipboard.readText()).trim();
+                if (!text) {
+                  showToast('クリップボードが空です', true);
+                  return;
+                }
+                await completeCodeLogin(text);
+              } catch {
+                showToast('クリップボードを読み取れません。下の入力欄に直接貼り付けてください', true);
+                codeInput.focus();
               }
-              await completeCodeLogin(text);
-            } catch {
-              showToast('クリップボードを読み取れません。下の入力欄に直接貼り付けてください', true);
-              codeInput.focus();
-            }
-          },
-        })
-      );
-
-      tabContent.appendChild(codeInput);
-      tabContent.appendChild(
-        el('button', {
-          className: 'ghost-btn full-width',
-          type: 'button',
-          textContent: '入力したコードで認証完了',
-          onClick: () => {
-            const val = codeInput.value.trim();
-            if (!val) return;
-            codeInput.value = '';
-            completeCodeLogin(val);
-          },
-        })
-      );
+            },
+          }),
+          codeInput,
+          el('button', {
+            className: 'ghost-btn full-width',
+            type: 'button',
+            textContent: '入力したコードで認証完了',
+            onClick: () => {
+              const val = codeInput.value.trim();
+              if (!val) return;
+              codeInput.value = '';
+              completeCodeLogin(val);
+            },
+          }),
+        ]),
+      ]);
+      if (!helperReady) manualDetails.open = true;
+      tabContent.appendChild(manualDetails);
     } else if (selectedTab === 'token') {
       const tokenInput = el('input', {
         className: 'text-input',
@@ -1569,10 +1611,16 @@ function openLoginModal() {
         ])
       : null;
 
+  const onHelperReady = () => {
+    if (selectedTab === 'oauth') renderTab();
+  };
+  window.addEventListener('pxesora-oauth-helper-ready', onHelperReady);
+
   close = openModal({
     title: 'pixivアカウント連携',
     narrow: true,
     onClose: () => {
+      window.removeEventListener('pxesora-oauth-helper-ready', onHelperReady);
       try { oauthPopup?.close(); } catch { /* ignore */ }
       oauthPopup = null;
     },
@@ -2307,6 +2355,7 @@ async function init() {
     const cleanQuery = params.toString();
     window.history.replaceState({}, '', `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`);
     try {
+      showToast('pixiv認証を完了しています...');
       const u = await exchangePkceCode(urlCode);
       showToast(`「${u.name}」でログインしました`);
       await onLoggedIn();
