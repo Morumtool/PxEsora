@@ -54,6 +54,7 @@ import com.example.data.model.BookmarkSortOrder
 import com.example.data.model.BookmarkTagItem
 import com.example.data.model.Illust
 import com.example.ui.components.IllustCard
+import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivPink
 import com.example.ui.viewmodel.BookmarkTabMode
@@ -293,8 +294,8 @@ fun BookmarksScreen(
                     state = gridState,
                     columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
+                    horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                    verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(displayIllusts, key = { it.id }) { illust ->

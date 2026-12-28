@@ -31,6 +31,7 @@ import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.StartTabOption
 import com.example.data.model.TagSuggestion
+import com.example.data.model.ThemeConfig
 import com.example.data.model.TrendingTag
 import com.example.data.model.UserSearchResult
 import com.example.data.network.MockIllustData
@@ -38,6 +39,8 @@ import com.example.data.network.PixivAuthManager
 import com.example.data.network.PkceUtil
 import com.example.data.repository.PixivRepository
 import com.example.data.ugoira.UgoiraRepository
+import com.example.data.update.AppUpdateDownloader
+import com.example.data.update.DownloadUpdateState
 import com.example.data.update.GitHubUpdateChecker
 import com.example.data.update.UpdateCheckResult
 import com.example.data.update.UpdateInfo
@@ -117,6 +120,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastUpdateStatus = MutableStateFlow<String?>(null)
     val lastUpdateStatus: StateFlow<String?> = _lastUpdateStatus.asStateFlow()
 
+    private val _downloadUpdateState = MutableStateFlow<DownloadUpdateState>(DownloadUpdateState.Idle)
+    val downloadUpdateState: StateFlow<DownloadUpdateState> = _downloadUpdateState.asStateFlow()
+
+    private var downloadUpdateJob: Job? = null
+
     // Ranking Mode
     private val _rankingMode = MutableStateFlow(RankingMode.DAY)
     val rankingMode: StateFlow<RankingMode> = _rankingMode.asStateFlow()
@@ -137,6 +145,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _appSettings = MutableStateFlow(AppSettings())
     val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
+
+    private val _themeConfig = MutableStateFlow(ThemeConfig())
+    val themeConfig: StateFlow<ThemeConfig> = _themeConfig.asStateFlow()
 
     private val _settingsLoaded = MutableStateFlow(false)
 
@@ -337,8 +348,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val savedFilter = preferencesManager.loadFilterOptions()
             val savedSettings = preferencesManager.loadAppSettings()
+            val savedTheme = preferencesManager.loadThemeConfig()
             _filterOptions.value = savedFilter
             _appSettings.value = savedSettings
+            _themeConfig.value = savedTheme
             _searchTarget.value = savedSettings.defaultSearchTarget
             _searchMode.value = savedSettings.defaultSearchMode
             repository.rateLimitProtectionEnabled = savedSettings.bookmarkRateLimitProtection
@@ -539,6 +552,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateThemeConfig(config: ThemeConfig) {
+        _themeConfig.value = config
+        viewModelScope.launch {
+            preferencesManager.saveThemeConfig(config)
+        }
+    }
+
+    fun resetThemeConfig() {
+        val defaultTheme = ThemeConfig()
+        _themeConfig.value = defaultTheme
+        viewModelScope.launch {
+            preferencesManager.saveThemeConfig(defaultTheme)
+        }
+    }
+
     // --- GitHub Releases Update Check (Non-intrusive) ---
     fun checkForUpdates(manual: Boolean = false) {
         if (_isCheckingUpdate.value) return
@@ -611,6 +639,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage("$tagName の通知をスキップしました")
     }
 
+    fun startDownloadUpdate(info: UpdateInfo) {
+        if (_downloadUpdateState.value is DownloadUpdateState.Downloading) return
+        downloadUpdateJob?.cancel()
+        downloadUpdateJob = viewModelScope.launch {
+            _downloadUpdateState.value = DownloadUpdateState.Downloading(
+                info = info,
+                bytesRead = 0L,
+                totalBytes = info.apkSizeBytes,
+                progress = 0f
+            )
+            val result = AppUpdateDownloader.downloadApk(
+                context = getApplication(),
+                info = info
+            ) { bytesRead, totalBytes, progress ->
+                _downloadUpdateState.value = DownloadUpdateState.Downloading(
+                    info = info,
+                    bytesRead = bytesRead,
+                    totalBytes = totalBytes,
+                    progress = progress
+                )
+            }
+            result.onSuccess { completed ->
+                _downloadUpdateState.value = completed
+            }.onFailure { e ->
+                _downloadUpdateState.value = DownloadUpdateState.Error(
+                    info = info,
+                    message = e.localizedMessage ?: "ダウンロードに失敗しました"
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        downloadUpdateJob?.cancel()
+        downloadUpdateJob = null
+        _downloadUpdateState.value = DownloadUpdateState.Idle
+    }
+
+    fun resetDownloadUpdateState() {
+        _downloadUpdateState.value = DownloadUpdateState.Idle
+    }
+
     // --- Backup & Restore (JSON via zero-permission SAF) ---
     fun exportBackup(targetUri: Uri) {
         viewModelScope.launch {
@@ -619,11 +689,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetUri = targetUri,
                 filterOptions = _filterOptions.value,
                 appSettings = _appSettings.value,
-                database = database
+                database = database,
+                themeConfig = _themeConfig.value
             )
             result.onSuccess { summary ->
                 emitMessage(
-                    "バックアップを保存しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}件）"
+                    "バックアップを保存しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}件・テーマ含む）"
                 )
             }.onFailure { e ->
                 emitMessage("バックアップ失敗: ${e.message}", isError = true)
@@ -639,15 +710,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 database = database,
                 preferencesManager = preferencesManager,
                 currentFilter = _filterOptions.value,
-                currentSettings = _appSettings.value
+                currentSettings = _appSettings.value,
+                currentTheme = _themeConfig.value
             )
             result.onSuccess { summary ->
                 _filterOptions.value = summary.filterOptions
                 _appSettings.value = summary.appSettings
+                _themeConfig.value = summary.themeConfig
                 repository.rateLimitProtectionEnabled = summary.appSettings.bookmarkRateLimitProtection
                 repository.saveFilenameFormat = summary.appSettings.saveFilenameFormat
                 emitMessage(
-                    "復元しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}/頻度${summary.frequencyWeightsCount}件）"
+                    "復元しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}/頻度${summary.frequencyWeightsCount}件・テーマ含む）"
                 )
                 refreshAllTabs()
             }.onFailure { e ->

@@ -22,6 +22,7 @@ import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.StartTabOption
+import com.example.data.model.ThemeConfig
 import com.example.data.model.TimeRangeFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -38,7 +39,8 @@ data class BackupSummary(
     val mutedIllustsCount: Int,
     val frequencyWeightsCount: Int,
     val filterOptions: FilterOptions,
-    val appSettings: AppSettings
+    val appSettings: AppSettings,
+    val themeConfig: ThemeConfig = ThemeConfig()
 )
 
 object BackupManager {
@@ -59,7 +61,8 @@ object BackupManager {
         targetUri: Uri,
         filterOptions: FilterOptions,
         appSettings: AppSettings,
-        database: AppDatabase
+        database: AppDatabase,
+        themeConfig: ThemeConfig = ThemeConfig()
     ): Result<BackupSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val muteDao = database.muteDao()
@@ -108,6 +111,8 @@ object BackupManager {
                     put("autoUpdateCheckEnabled", appSettings.autoUpdateCheckEnabled)
                     put("updateCheckIntervalHours", appSettings.updateCheckIntervalHours)
                 })
+
+                put("themeConfig", themeConfig.toJsonObject())
 
                 put("mutedUsers", JSONArray().apply {
                     mutedUsers.forEach { u ->
@@ -170,7 +175,8 @@ object BackupManager {
                 mutedIllustsCount = mutedIllusts.size,
                 frequencyWeightsCount = weights.size,
                 filterOptions = filterOptions,
-                appSettings = appSettings
+                appSettings = appSettings,
+                themeConfig = themeConfig
             )
         }
     }
@@ -181,7 +187,8 @@ object BackupManager {
         database: AppDatabase,
         preferencesManager: AppPreferencesManager,
         currentFilter: FilterOptions,
-        currentSettings: AppSettings
+        currentSettings: AppSettings,
+        currentTheme: ThemeConfig = ThemeConfig()
     ): Result<BackupSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val input = context.contentResolver.openInputStream(sourceUri)
@@ -244,8 +251,13 @@ object BackupManager {
                 )
             } ?: currentSettings
 
+            val restoredTheme = root.optJSONObject("themeConfig")?.let {
+                ThemeConfig.fromJsonObject(it, currentTheme)
+            } ?: currentTheme
+
             preferencesManager.saveFilterOptions(restoredFilter)
             preferencesManager.saveAppSettings(restoredSettings)
+            preferencesManager.saveThemeConfig(restoredTheme)
 
             val muteDao = database.muteDao()
             var usersCount = 0
@@ -329,7 +341,8 @@ object BackupManager {
                 mutedIllustsCount = illustsCount,
                 frequencyWeightsCount = weightsCount,
                 filterOptions = restoredFilter,
-                appSettings = restoredSettings
+                appSettings = restoredSettings,
+                themeConfig = restoredTheme
             )
         }
     }

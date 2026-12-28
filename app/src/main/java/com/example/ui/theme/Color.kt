@@ -1,14 +1,28 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-// Pixiv Signature Colors
-val PixivBlue = Color(0xFF0096FA)
-val PixivBlueLight = Color(0xFF4DB5FF)
-val PixivCyan = Color(0xFF00D2FF)
-val PixivPink = Color(0xFFFF4081)
-val PixivPinkLight = Color(0xFFFF79B0)
+// Default Pixiv Signature Colors
+val DefaultPixivBlue = Color(0xFF0096FA)
+val DefaultPixivBlueLight = Color(0xFF4DB5FF)
+val DefaultPixivCyan = Color(0xFF00D2FF)
+val DefaultPixivPink = Color(0xFFFF4081)
 val PixivGold = Color(0xFFFFB300)
+
+// Reactive Theme Accent Tokens (automatically updated by PxViewTheme so every screen follows user colors!)
+var PixivBlue by mutableStateOf(DefaultPixivBlue)
+    internal set
+var PixivBlueLight by mutableStateOf(DefaultPixivBlueLight)
+    internal set
+var PixivCyan by mutableStateOf(DefaultPixivCyan)
+    internal set
+var PixivPink by mutableStateOf(DefaultPixivPink)
+    internal set
+var PixivPinkLight by mutableStateOf(Color(0xFFFF79B0))
+    internal set
 
 // Dark Theme Colors (Deep space navy for artwork immersion)
 val DarkBackground = Color(0xFF0C101A)

@@ -3,4 +3,7 @@
     <cache-path
         name="apk_export"
         path="apk_export/" />
+    <cache-path
+        name="apk_updates"
+        path="apk_updates/" />
 </paths>

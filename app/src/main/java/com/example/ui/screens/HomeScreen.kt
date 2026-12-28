@@ -66,6 +66,7 @@ import com.example.data.model.SortOrder
 import com.example.data.update.UpdateInfo
 import com.example.ui.components.IllustCard
 import com.example.ui.components.UpdateBannerCard
+import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.viewmodel.HomeFeedMode
 
@@ -325,8 +326,8 @@ fun HomeScreen(
                     state = gridState,
                     columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
+                    horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                    verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(illusts, key = { it.id }) { illust ->

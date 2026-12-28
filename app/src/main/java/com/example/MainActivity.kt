@@ -46,6 +46,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -57,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import coil.Coil
@@ -65,6 +68,8 @@ import coil.annotation.ExperimentalCoilApi
 import com.example.data.backup.BackupManager
 import com.example.data.model.Author
 import com.example.data.model.FilterOptions
+import com.example.data.update.AppUpdateDownloader
+import com.example.data.update.DownloadUpdateState
 import com.example.data.update.UpdateInfo
 import com.example.ui.components.FilterBottomSheet
 import com.example.ui.components.FollowingDialog
@@ -74,6 +79,7 @@ import com.example.ui.components.IllustDetailScreen
 import com.example.ui.components.MuteManagerDialog
 import com.example.ui.components.PixivLoginDialog
 import com.example.ui.components.PixivOAuthWebViewDialog
+import com.example.ui.components.UpdateDownloadDialog
 import com.example.ui.screens.AuthorDetailScreen
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.HomeScreen
@@ -81,6 +87,7 @@ import com.example.ui.screens.LoginGateScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RankingScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.ThemeCustomizerScreen
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PxViewTheme
 import com.example.ui.viewmodel.AppTab
@@ -111,13 +118,15 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            PxViewTheme {
+            val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+            PxViewTheme(themeConfig = themeConfig) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
                 val homeFeedMode by viewModel.homeFeedMode.collectAsStateWithLifecycle()
                 val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
                 val isSessionLoaded by viewModel.isSessionLoaded.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+                val downloadUpdateState by viewModel.downloadUpdateState.collectAsStateWithLifecycle()
                 val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
                 val lastUpdateStatus by viewModel.lastUpdateStatus.collectAsStateWithLifecycle()
                 val rankingMode by viewModel.rankingMode.collectAsStateWithLifecycle()
@@ -186,6 +195,7 @@ class MainActivity : ComponentActivity() {
                 var showOAuthWebDialog by remember { mutableStateOf(false) }
                 var showHistoryDialog by remember { mutableStateOf(false) }
                 var showFollowingDialog by remember { mutableStateOf(false) }
+                var showThemeCustomizer by remember { mutableStateOf(false) }
                 var frequencySheetAuthor by remember { mutableStateOf<Author?>(null) }
                 var ugoiraCacheSizeBytes by remember { mutableLongStateOf(0L) }
                 val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -227,6 +237,61 @@ class MainActivity : ComponentActivity() {
                 ) { sourceUri ->
                     if (sourceUri != null) {
                         viewModel.importBackup(sourceUri)
+                    }
+                }
+
+                var canInstallUnknownApps by remember {
+                    mutableStateOf(AppUpdateDownloader.canRequestPackageInstalls(this@MainActivity))
+                }
+                var autoLaunchedInstallUri by remember { mutableStateOf<Uri?>(null) }
+
+                fun launchApkInstaller(completed: DownloadUpdateState.Completed) {
+                    runCatching {
+                        startActivity(AppUpdateDownloader.buildInstallIntent(completed.contentUri))
+                    }.onFailure { e ->
+                        viewModel.showMessage("インストーラー起動失敗: ${e.message}", isError = true)
+                    }
+                }
+
+                val installPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val granted = AppUpdateDownloader.canRequestPackageInstalls(this@MainActivity)
+                    canInstallUnknownApps = granted
+                    val completed = viewModel.downloadUpdateState.value as? DownloadUpdateState.Completed
+                    if (granted && completed != null) {
+                        autoLaunchedInstallUri = completed.contentUri
+                        launchApkInstaller(completed)
+                    } else if (!granted && completed != null) {
+                        viewModel.showMessage("インストール権限が未許可のまま戻りました", isError = true)
+                    }
+                }
+
+                DisposableEffect(this@MainActivity) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            canInstallUnknownApps = AppUpdateDownloader.canRequestPackageInstalls(this@MainActivity)
+                        }
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycle.removeObserver(observer)
+                    }
+                }
+
+                LaunchedEffect(downloadUpdateState) {
+                    val completed = downloadUpdateState as? DownloadUpdateState.Completed
+                    if (completed == null) {
+                        if (downloadUpdateState is DownloadUpdateState.Idle) {
+                            autoLaunchedInstallUri = null
+                        }
+                    } else {
+                        val granted = AppUpdateDownloader.canRequestPackageInstalls(this@MainActivity)
+                        canInstallUnknownApps = granted
+                        if (granted && autoLaunchedInstallUri != completed.contentUri) {
+                            autoLaunchedInstallUri = completed.contentUri
+                            launchApkInstaller(completed)
+                        }
                     }
                 }
 
@@ -570,7 +635,10 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onImportBackup = {
                                             importBackupLauncher.launch(arrayOf("application/json", "*/*"))
-                                        }
+                                        },
+                                        themeConfig = themeConfig,
+                                        onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
+                                        onOpenThemeCustomizer = { showThemeCustomizer = true }
                                     )
                                 }
                             }
@@ -659,6 +727,20 @@ class MainActivity : ComponentActivity() {
                                 onNotify = { msg -> viewModel.showMessage(msg) }
                             )
                         }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showThemeCustomizer,
+                        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    ) {
+                        ThemeCustomizerScreen(
+                            themeConfig = themeConfig,
+                            onUpdateTheme = { viewModel.updateThemeConfig(it) },
+                            onResetTheme = { viewModel.resetThemeConfig() },
+                            onNotify = { msg -> viewModel.showMessage(msg) },
+                            onBack = { showThemeCustomizer = false }
+                        )
                     }
 
                     // Modals & Sheets
@@ -786,6 +868,38 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+
+                    UpdateDownloadDialog(
+                        state = downloadUpdateState,
+                        canInstallUnknownApps = canInstallUnknownApps,
+                        onRequestInstallPermission = {
+                            runCatching {
+                                installPermissionLauncher.launch(
+                                    AppUpdateDownloader.buildManageUnknownSourcesIntent(this@MainActivity)
+                                )
+                            }.onFailure { e ->
+                                viewModel.showMessage("権限設定を開けませんでした: ${e.message}", isError = true)
+                            }
+                        },
+                        onInstallClick = { completed ->
+                            if (AppUpdateDownloader.canRequestPackageInstalls(this@MainActivity)) {
+                                launchApkInstaller(completed)
+                            } else {
+                                canInstallUnknownApps = false
+                                runCatching {
+                                    installPermissionLauncher.launch(
+                                        AppUpdateDownloader.buildManageUnknownSourcesIntent(this@MainActivity)
+                                    )
+                                }.onFailure { e ->
+                                    viewModel.showMessage("権限設定を開けませんでした: ${e.message}", isError = true)
+                                }
+                            }
+                        },
+                        onCancelDownload = { viewModel.cancelUpdateDownload() },
+                        onOpenBrowserFallback = { url -> openExternalUrl(url) },
+                        onOpenDownloadsFolder = { AppUpdateDownloader.openDownloadsFolder(this@MainActivity) },
+                        onDismiss = { viewModel.resetDownloadUpdateState() }
+                    )
                 }
             }
         }
@@ -817,8 +931,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openUpdateDownload(info: UpdateInfo) {
-        val targetUrl = info.apkDownloadUrl ?: info.releasePageUrl
-        openExternalUrl(targetUrl)
+        if (info.apkDownloadUrl != null) {
+            viewModel.startDownloadUpdate(info)
+        } else {
+            openExternalUrl(info.releasePageUrl)
+        }
     }
 
     private fun openExternalUrl(url: String) {

@@ -52,6 +52,7 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.RankingMode
 import com.example.ui.components.IllustCard
+import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
 
@@ -181,8 +182,8 @@ fun RankingScreen(
                     state = gridState,
                     columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
+                    horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                    verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(illusts, key = { _, illust -> illust.id }) { index, illust ->

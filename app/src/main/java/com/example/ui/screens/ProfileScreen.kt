@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RestartAlt
@@ -110,6 +111,8 @@ import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.StartTabOption
+import com.example.data.model.ThemeConfig
+import com.example.data.model.ThemeMode
 import com.example.data.update.GitHubUpdateChecker
 import com.example.data.update.UpdateInfo
 import com.example.ui.theme.PixivBlue
@@ -156,7 +159,10 @@ fun ProfileScreen(
     onExportApk: () -> Unit = {},
     onShareApk: () -> Unit = {},
     onExportBackup: () -> Unit = {},
-    onImportBackup: () -> Unit = {}
+    onImportBackup: () -> Unit = {},
+    themeConfig: ThemeConfig = ThemeConfig(),
+    onUpdateThemeConfig: (ThemeConfig) -> Unit = {},
+    onOpenThemeCustomizer: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -405,6 +411,84 @@ fun ProfileScreen(
                         Text("${accountStats.totalPublicBookmarks}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PixivBlue)
                         Text("公開ブクマ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+
+        // Section 0: Theme & Color Customization
+        SectionHeader("テーマ & 配色カスタマイズ")
+        SettingsCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenThemeCustomizer() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("open_theme_customizer_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        Icons.Default.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "配色・角丸・余白・文字サイズを編集",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val modeLabel = themeConfig.themeMode.label
+                        val presetLabel = when {
+                            themeConfig.useDynamicColor -> "Material You"
+                            themeConfig.hasCustomOverrides -> "カスタム配色"
+                            else -> themeConfig.activePreset.name
+                        }
+                        Text(
+                            text = "$presetLabel • $modeLabel • 角丸${themeConfig.cardCornerRadiusDp}dp",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                    Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondary))
+                    Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForwardIos,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+            SettingDivider()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    val selected = themeConfig.themeMode == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onUpdateThemeConfig(themeConfig.copy(themeMode = mode)) },
+                        label = { Text(mode.label, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    )
                 }
             }
         }
@@ -881,7 +965,7 @@ fun ProfileScreen(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.height(40.dp)
                         ) {
-                            Text(if (availableUpdate.apkDownloadUrl != null) "APK取得" else "開く", fontSize = 12.sp)
+                            Text(if (availableUpdate.apkDownloadUrl != null) "今すぐ更新" else "開く", fontSize = 12.sp)
                         }
                     }
                 }

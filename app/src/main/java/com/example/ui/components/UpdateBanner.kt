@@ -154,7 +154,7 @@ fun UpdateBannerCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = if (info.apkDownloadUrl != null) "APK取得" else "リリースを開く")
+                        Text(text = if (info.apkDownloadUrl != null) "今すぐアップデート" else "リリースを開く")
                     }
                 }
             }

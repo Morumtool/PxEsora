@@ -97,6 +97,7 @@ import com.example.ui.components.FilterBottomSheet
 import com.example.ui.components.FrequencyWeightSheet
 import com.example.ui.components.IllustCard
 import com.example.ui.components.formatCount
+import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 
 /**
@@ -630,8 +631,8 @@ fun AuthorDetailScreen(
                         state = gridState,
                         columns = StaggeredGridCells.Fixed(2),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 36.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalItemSpacing = 10.dp,
+                        horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                        verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(illusts, key = { it.id }) { illust ->

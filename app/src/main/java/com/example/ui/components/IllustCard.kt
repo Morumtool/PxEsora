@@ -67,6 +67,7 @@ import com.example.data.model.Illust
 import com.example.data.model.ImageQuality
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
+import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivPink
 import java.util.Locale
 
@@ -89,6 +90,13 @@ fun IllustCard(
     var showMenu by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
+    val themeExtras = LocalPxThemeExtras.current
+    val cardRadius = themeExtras.cardCornerRadius
+    val cardBg = if (themeExtras.cardContainerColor != Color.Unspecified) {
+        themeExtras.cardContainerColor
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    }
 
     val thumbUrl = when (imageQuality) {
         ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.squareMediumUrl }
@@ -99,7 +107,7 @@ fun IllustCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("illust_card_${illust.id}")
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(cardRadius))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -109,9 +117,9 @@ fun IllustCard(
                     showMenu = true
                 }
             ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(cardRadius),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            containerColor = cardBg
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {

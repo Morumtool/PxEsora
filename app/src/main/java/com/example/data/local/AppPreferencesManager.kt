@@ -22,8 +22,10 @@ import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.StartTabOption
+import com.example.data.model.ThemeConfig
 import com.example.data.model.TimeRangeFilter
 import kotlinx.coroutines.flow.first
+import org.json.JSONObject
 
 private val Context.settingsDataStore by preferencesDataStore(name = "pxesora_settings_prefs")
 
@@ -63,6 +65,7 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_UPDATE_INTERVAL_HOURS = intPreferencesKey("update_check_interval_hours")
     private val KEY_LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
     private val KEY_DISMISSED_VERSION_TAG = stringPreferencesKey("dismissed_version_tag")
+    private val KEY_THEME_CONFIG = stringPreferencesKey("theme_config_json")
 
     suspend fun loadFilterOptions(): FilterOptions {
         val prefs = context.settingsDataStore.data.first()
@@ -145,6 +148,19 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_UPDATE_INTERVAL_HOURS] = settings.updateCheckIntervalHours
             prefs[KEY_LAST_UPDATE_CHECK_AT] = settings.lastUpdateCheckAt
             prefs[KEY_DISMISSED_VERSION_TAG] = settings.dismissedVersionTag
+        }
+    }
+
+    suspend fun loadThemeConfig(): ThemeConfig {
+        val prefs = context.settingsDataStore.data.first()
+        val raw = prefs[KEY_THEME_CONFIG] ?: return ThemeConfig()
+        return runCatching { ThemeConfig.fromJsonObject(JSONObject(raw)) }
+            .getOrDefault(ThemeConfig())
+    }
+
+    suspend fun saveThemeConfig(config: ThemeConfig) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_THEME_CONFIG] = config.toJsonObject().toString()
         }
     }
 
