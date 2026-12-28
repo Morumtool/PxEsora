@@ -139,7 +139,9 @@ async function rawRequest(path, options = {}) {
     data = { raw: text };
   }
   if (!res.ok) {
-    const err = new Error(data?.message || data?.errors?.system?.message || data?.error || `HTTP ${res.status}`);
+    const baseMsg = data?.message || data?.errors?.system?.message || data?.error || `HTTP ${res.status}`;
+    const detail = data?.detail && !String(baseMsg).includes(String(data.detail)) ? ` / ${data.detail}` : '';
+    const err = new Error(`${baseMsg}${detail}`);
     err.status = res.status;
     err.data = data;
     throw err;

@@ -94,7 +94,7 @@ function formatUtcIsoTime(date = new Date()) {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}+00:00`;
 }
 
-function buildPixivHeaders(env, extra = {}) {
+function buildPixivHeaders(env, extra = {}, { includeReferer = true } = {}) {
   const isoTime = formatUtcIsoTime();
   const headers = {
     'User-Agent': PIXIV_USER_AGENT,
@@ -102,15 +102,57 @@ function buildPixivHeaders(env, extra = {}) {
     'App-OS-Version': '14',
     'App-Version': '5.0.234',
     'Accept-Language': 'ja_JP',
-    'Referer': 'https://app-api.pixiv.net/',
     'X-Client-Time': isoTime,
     ...extra,
   };
+  if (includeReferer) {
+    headers['Referer'] = 'https://app-api.pixiv.net/';
+  }
   const salt = String(env.PIXIV_HASH_SALT || '').trim();
   if (salt) {
     headers['X-Client-Hash'] = md5Hex(isoTime + salt);
   }
   return headers;
+}
+
+function buildOAuthErrorResponse(upstream, text, data, env, fallbackPrefix, corsHeaders) {
+  const contentType = String(upstream.headers.get('content-type') || '').toLowerCase();
+  const isHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text);
+  const hasSalt = Boolean(String(env.PIXIV_HASH_SALT || '').trim());
+
+  let detail =
+    data?.errors?.system?.message ||
+    data?.error_description ||
+    data?.message ||
+    data?.error ||
+    '';
+
+  if (!detail && isHtml) {
+    const titleMatch = text.match(/<title[^>]*>([^<]{1,120})<\/title>/i);
+    detail = titleMatch
+      ? `HTML応答 (${titleMatch[1].trim()})`
+      : 'HTML応答（WAFまたはボット対策によるブロックの可能性）';
+  }
+
+  let message = `${fallbackPrefix} (HTTP ${upstream.status})`;
+  if (upstream.status === 403 && !hasSalt) {
+    message = 'Worker secrets に PIXIV_HASH_SALT が未設定のため認証が拒否されました (HTTP 403)';
+  } else if (upstream.status === 403 && isHtml) {
+    message = 'pixiv側またはWAFがCloudflare Workersからの認証リクエストを拒否しました (HTTP 403)';
+  }
+
+  return jsonResponse(
+    {
+      error: 'oauth_failed',
+      message,
+      detail: String(detail || '').slice(0, 240),
+      upstreamStatus: upstream.status,
+      upstreamContentType: contentType.split(';')[0] || 'unknown',
+      hashSaltConfigured: hasSalt,
+    },
+    upstream.status,
+    corsHeaders
+  );
 }
 
 function getCorsHeaders(request, env) {
@@ -280,7 +322,11 @@ async function handleOAuthExchange(request, env, corsHeaders) {
   try {
     const upstream = await fetch(`${PIXIV_OAUTH_ORIGIN}/auth/token`, {
       method: 'POST',
-      headers: buildPixivHeaders(env, { 'Content-Type': 'application/x-www-form-urlencoded' }),
+      headers: buildPixivHeaders(
+        env,
+        { 'Content-Type': 'application/x-www-form-urlencoded' },
+        { includeReferer: false }
+      ),
       body: form.toString(),
       redirect: 'manual',
     });
@@ -289,14 +335,10 @@ async function handleOAuthExchange(request, env, corsHeaders) {
     try {
       data = JSON.parse(text);
     } catch {
-      data = { raw: text.slice(0, 300) };
+      data = {};
     }
     if (!upstream.ok) {
-      return jsonResponse(
-        { error: 'oauth_failed', message: `Pixiv認証に失敗しました (HTTP ${upstream.status})`, detail: data?.errors?.system?.message || data?.error || '' },
-        upstream.status,
-        corsHeaders
-      );
+      return buildOAuthErrorResponse(upstream, text, data, env, 'Pixiv認証に失敗しました', corsHeaders);
     }
     const normalized = normalizeAuthPayload(data);
     if (!normalized.accessToken || !normalized.user) {
@@ -342,7 +384,11 @@ async function handleOAuthRefresh(request, env, corsHeaders) {
   try {
     const upstream = await fetch(`${PIXIV_OAUTH_ORIGIN}/auth/token`, {
       method: 'POST',
-      headers: buildPixivHeaders(env, { 'Content-Type': 'application/x-www-form-urlencoded' }),
+      headers: buildPixivHeaders(
+        env,
+        { 'Content-Type': 'application/x-www-form-urlencoded' },
+        { includeReferer: false }
+      ),
       body: form.toString(),
       redirect: 'manual',
     });
@@ -351,14 +397,10 @@ async function handleOAuthRefresh(request, env, corsHeaders) {
     try {
       data = JSON.parse(text);
     } catch {
-      data = { raw: text.slice(0, 300) };
+      data = {};
     }
     if (!upstream.ok) {
-      return jsonResponse(
-        { error: 'refresh_failed', message: `トークン認証に失敗しました (HTTP ${upstream.status})`, detail: data?.errors?.system?.message || data?.error || '' },
-        upstream.status,
-        corsHeaders
-      );
+      return buildOAuthErrorResponse(upstream, text, data, env, 'トークン認証に失敗しました', corsHeaders);
     }
     const normalized = normalizeAuthPayload(data);
     if (!normalized.accessToken) {
