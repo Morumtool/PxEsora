@@ -1327,103 +1327,261 @@ function openRelaySettingsModal() {
   });
 }
 function openLoginModal() {
-  const tokenInput = el('input', {
-    className: 'text-input',
-    type: 'password',
-    autocomplete: 'off',
-    placeholder: 'Refresh Token を貼り付け',
-  });
-  const togglePw = el('button', {
-    className: 'icon-btn',
-    type: 'button',
-    textContent: '👁',
-    'aria-label': '表示切替',
-    onClick: () => {
-      tokenInput.type = tokenInput.type === 'password' ? 'text' : 'password';
-    },
-  });
-
-  const codeInput = el('input', {
-    className: 'text-input',
-    type: 'text',
-    autocomplete: 'off',
-    placeholder: 'code= または pixiv://account/login?code=... を貼り付け',
-  });
-
+  let selectedTab = 'oauth'; // oauth | token | guest
+  let oauthPopup = null;
+  let submitting = false;
   let close = () => {};
+  const user = getAuthUser();
 
-  const body = el('div', { style: 'display:flex;flex-direction:column;gap:14px;' }, [
-    el('div', { className: 'banner info', style: 'margin:0;' }, [
-      'Web版は認証トークンをメモリ内のみに保持し、localStorageには保存しません。ページを閉じると自動でログアウトされます。',
-    ]),
-    el('div', { className: 'setting-row clickable', style: 'border:1px solid var(--border);border-radius:10px;', onClick: () => { close(); openRelaySettingsModal(); } }, [
-      el('div', {}, [
-        el('div', { className: 'setting-title', textContent: 'API中継サーバーURL' }),
-        el('div', { className: 'setting-sub', textContent: getApiBaseUrl() || '未設定（同一オリジン）' }),
-      ]),
-      el('span', { textContent: '設定 ›' }),
-    ]),
-    el('div', { className: 'settings-group', style: 'margin:0;padding:14px;display:flex;flex-direction:column;gap:10px;' }, [
-      el('div', { style: 'font-weight:800;font-size:14px;', textContent: '方法1: Refresh Token でログイン（推奨）' }),
-      el('div', { className: 'pw-wrap' }, [tokenInput, togglePw]),
-      el('button', {
-        className: 'primary-btn',
-        type: 'button',
-        textContent: 'トークンでログイン',
-        onClick: async () => {
-          const val = tokenInput.value.trim();
-          if (!val) return;
-          tokenInput.value = '';
-          try {
-            const u = await loginWithRefreshToken(val);
-            close();
-            showToast(`「${u.name}」でログインしました`);
-            onLoggedIn();
-          } catch (err) {
-            showToast(err.message, true);
-          }
-        },
-      }),
-    ]),
-    el('div', { className: 'settings-group', style: 'margin:0;padding:14px;display:flex;flex-direction:column;gap:10px;' }, [
-      el('div', { style: 'font-weight:800;font-size:14px;', textContent: '方法2: OAuth 2.0 PKCE ログイン' }),
-      el('button', {
-        className: 'ghost-btn',
-        type: 'button',
-        textContent: '1. Pixiv公式ログインURLを開く',
-        onClick: async () => {
-          try {
-            const url = await createPkceLoginUrl();
-            window.open(url, '_blank', 'noopener,noreferrer');
-            showToast('ログイン後、リダイレクト先URLまたはcodeを下に貼り付けてください');
-          } catch (err) {
-            showToast(err.message, true);
-          }
-        },
-      }),
-      codeInput,
-      el('button', {
-        className: 'primary-btn',
-        type: 'button',
-        textContent: '2. コードで認証完了',
-        onClick: async () => {
-          const val = codeInput.value.trim();
-          if (!val) return;
+  const tabContent = el('div', { style: 'display:flex;flex-direction:column;gap:12px;' });
+  const tabsBar = el('div', { className: 'modal-tabs' });
+
+  const completeCodeLogin = async (rawValue) => {
+    const val = String(rawValue || '').trim();
+    if (!val || submitting) return;
+    submitting = true;
+    try {
+      showToast('pixivトークンを取得中...');
+      const u = await exchangePkceCode(val);
+      try { oauthPopup?.close(); } catch { /* ignore */ }
+      oauthPopup = null;
+      close();
+      showToast(`「${u.name}」でログインしました`);
+      onLoggedIn();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      submitting = false;
+    }
+  };
+
+  const openOAuthPopup = async () => {
+    try {
+      const url = await createPkceLoginUrl();
+      const width = 520;
+      const height = 740;
+      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+      oauthPopup = window.open(
+        url,
+        'pxesora_pixiv_oauth',
+        `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+      );
+      if (!oauthPopup) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+      showToast('ログイン完了後、リダイレクト先URLまたはcodeを貼り付けると自動で連携されます');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+
+  const renderTab = () => {
+    tabsBar.innerHTML = '';
+    tabContent.innerHTML = '';
+
+    [
+      ['oauth', 'ログイン'],
+      ['token', 'トークン'],
+      ['guest', 'ゲスト'],
+    ].forEach(([key, label]) => {
+      tabsBar.appendChild(
+        el('button', {
+          className: selectedTab === key ? 'modal-tab active' : 'modal-tab',
+          type: 'button',
+          textContent: label,
+          onClick: () => {
+            selectedTab = key;
+            renderTab();
+          },
+        })
+      );
+    });
+
+    if (selectedTab === 'oauth') {
+      const codeInput = el('input', {
+        className: 'text-input',
+        type: 'text',
+        autocomplete: 'off',
+        placeholder: 'コールバックURL または code を貼り付け（自動で認証）',
+      });
+      codeInput.addEventListener('input', () => {
+        const val = codeInput.value.trim();
+        if (val.includes('code=')) {
           codeInput.value = '';
-          try {
-            const u = await exchangePkceCode(val);
-            close();
-            showToast(`「${u.name}」でログインしました`);
-            onLoggedIn();
-          } catch (err) {
-            showToast(err.message, true);
-          }
-        },
-      }),
-    ]),
-  ]);
+          completeCodeLogin(val);
+        }
+      });
+      codeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && codeInput.value.trim()) {
+          const val = codeInput.value.trim();
+          codeInput.value = '';
+          completeCodeLogin(val);
+        }
+      });
 
-  close = openModal({ title: 'pixivアカウント連携', narrow: true, body });
+      tabContent.appendChild(
+        el('div', { className: 'oauth-info-card' }, [
+          el('div', { className: 'oauth-info-title', textContent: 'OAuth 2.0 PKCE 認証（推奨）' }),
+          el('div', { textContent: '・パスワードはアプリに保存されません' }),
+          el('div', { textContent: '・認証トークンはブラウザメモリ内のみ保持（閉じるだけで消去）' }),
+          el('div', { textContent: '・ログインするとホーム・ランキング・ブックマークを自動同期します' }),
+          el('div', { textContent: '・Webブラウザの仕様上、ログイン後の別ドメインURLを自動取得できないため、URLを貼り付けるだけで自動連携＆ウィンドウ自動終了します' }),
+        ])
+      );
+
+      tabContent.appendChild(
+        el('button', {
+          className: 'primary-btn full-width',
+          type: 'button',
+          textContent: 'OAuth 2.0 でログイン（推奨）',
+          onClick: openOAuthPopup,
+        })
+      );
+
+      tabContent.appendChild(
+        el('button', {
+          className: 'ghost-btn full-width',
+          type: 'button',
+          textContent: 'クリップボードから貼り付けて自動連携',
+          onClick: async () => {
+            try {
+              const text = (await navigator.clipboard.readText()).trim();
+              if (!text) {
+                showToast('クリップボードが空です', true);
+                return;
+              }
+              await completeCodeLogin(text);
+            } catch {
+              showToast('クリップボードを読み取れません。下の入力欄に直接貼り付けてください', true);
+              codeInput.focus();
+            }
+          },
+        })
+      );
+
+      tabContent.appendChild(codeInput);
+      tabContent.appendChild(
+        el('button', {
+          className: 'ghost-btn full-width',
+          type: 'button',
+          textContent: '入力したコードで認証完了',
+          onClick: () => {
+            const val = codeInput.value.trim();
+            if (!val) return;
+            codeInput.value = '';
+            completeCodeLogin(val);
+          },
+        })
+      );
+    } else if (selectedTab === 'token') {
+      const tokenInput = el('input', {
+        className: 'text-input',
+        type: 'password',
+        autocomplete: 'off',
+        placeholder: 'Refresh Token を貼り付け',
+      });
+      const togglePw = el('button', {
+        className: 'icon-btn',
+        type: 'button',
+        textContent: '表示',
+        style: 'font-size:12px;padding:0 10px;',
+        'aria-label': '表示切替',
+        onClick: (e) => {
+          const isPw = tokenInput.type === 'password';
+          tokenInput.type = isPw ? 'text' : 'password';
+          e.currentTarget.textContent = isPw ? '隠す' : '表示';
+        },
+      });
+      tabContent.appendChild(
+        el('div', { style: 'font-size:13px;color:var(--text-muted);line-height:1.5;' }, [
+          '他のクライアント等で取得済みの pixiv OAuth Refresh Token を貼り付けて連携できます。',
+        ])
+      );
+      tabContent.appendChild(el('div', { className: 'pw-wrap' }, [tokenInput, togglePw]));
+      tabContent.appendChild(
+        el('button', {
+          className: 'primary-btn full-width',
+          type: 'button',
+          textContent: 'トークンで連携してログイン',
+          onClick: async () => {
+            const val = tokenInput.value.trim();
+            if (!val) return;
+            tokenInput.value = '';
+            try {
+              const u = await loginWithRefreshToken(val);
+              close();
+              showToast(`「${u.name}」でログインしました`);
+              onLoggedIn();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          },
+        })
+      );
+    } else {
+      tabContent.appendChild(
+        el('div', { style: 'font-size:13px;color:var(--text-muted);line-height:1.6;' }, [
+          '未ログイン状態で画面構成・設定・ミュート管理などを確認できます。pixiv のおすすめ・ランキング・検索・ブックマークを利用するには「ログイン」タブからご自身のアカウントで連携してください。',
+        ])
+      );
+      tabContent.appendChild(
+        el('button', {
+          className: 'primary-btn full-width',
+          type: 'button',
+          textContent: 'ゲストモードで利用',
+          onClick: () => {
+            close();
+            showToast('ゲストモードで利用中');
+          },
+        })
+      );
+    }
+  };
+
+  renderTab();
+
+  const statusCard =
+    user && isLoggedIn()
+      ? el('div', { className: 'oauth-info-card', style: 'flex-direction:row;align-items:center;justify-content:space-between;' }, [
+          el('div', {}, [
+            el('div', { style: 'font-weight:800;color:var(--text);', textContent: `ログイン中: ${user.name}` }),
+            el('div', { textContent: `@${user.account} (ID: ${user.id})` }),
+          ]),
+          el('button', {
+            className: 'ghost-btn',
+            type: 'button',
+            textContent: 'ログアウト',
+            onClick: () => {
+              clearAuthSession();
+              state.homeItems = [];
+              state.rankingItems = [];
+              state.bookmarkItems = [];
+              state.accountStats = null;
+              state.followingUsers = [];
+              state.accountHistory = [];
+              updateAuthUI();
+              close();
+              showToast('ログアウトしました');
+              renderActiveTab();
+            },
+          }),
+        ])
+      : null;
+
+  close = openModal({
+    title: 'pixivアカウント連携',
+    narrow: true,
+    onClose: () => {
+      try { oauthPopup?.close(); } catch { /* ignore */ }
+      oauthPopup = null;
+    },
+    body: el('div', { style: 'display:flex;flex-direction:column;gap:12px;' }, [
+      statusCard,
+      tabsBar,
+      tabContent,
+    ]),
+  });
 }
 
 function openFilterModal() {
@@ -2140,6 +2298,24 @@ async function init() {
   });
 
   await refreshServerHealthBanner();
+
+  // Auto-complete OAuth if the page is opened with ?code=...
+  const params = new URLSearchParams(window.location.search);
+  const urlCode = params.get('code');
+  if (urlCode) {
+    params.delete('code');
+    const cleanQuery = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`);
+    try {
+      const u = await exchangePkceCode(urlCode);
+      showToast(`「${u.name}」でログインしました`);
+      await onLoggedIn();
+      return;
+    } catch (err) {
+      showToast(`認証エラー: ${err.message}`, true);
+    }
+  }
+
   renderActiveTab();
 }
 

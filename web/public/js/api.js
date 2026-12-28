@@ -1,5 +1,8 @@
 import { getOffsetFromNextUrl, resolveApiUrl } from './utils.js';
 
+const PKCE_VERIFIER_KEY = 'pxesora_pending_pkce_verifier';
+const PKCE_SESSION_KEY = 'pxesora_pending_pkce_session';
+
 // Tokens stay strictly in JS memory (never written to localStorage/sessionStorage)
 const session = {
   accessToken: '',
@@ -26,6 +29,12 @@ export function clearAuthSession() {
   session.user = null;
   session.pkceSessionId = '';
   session.pkceCodeVerifier = '';
+  try {
+    sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+    sessionStorage.removeItem(PKCE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 function setAuthFromResponse(data) {
@@ -184,21 +193,41 @@ export async function createPkceLoginUrl() {
   const data = await rawRequest('/api/auth/pkce-url', { method: 'GET' });
   session.pkceSessionId = data.sessionId || '';
   session.pkceCodeVerifier = data.codeVerifier || '';
+  try {
+    if (session.pkceCodeVerifier) sessionStorage.setItem(PKCE_VERIFIER_KEY, session.pkceCodeVerifier);
+    if (session.pkceSessionId) sessionStorage.setItem(PKCE_SESSION_KEY, session.pkceSessionId);
+  } catch {
+    // ignore
+  }
   return data.loginUrl;
 }
 
 export async function exchangePkceCode(codeInput) {
+  let verifier = session.pkceCodeVerifier;
+  let sessionId = session.pkceSessionId;
+  try {
+    if (!verifier) verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY) || '';
+    if (!sessionId) sessionId = sessionStorage.getItem(PKCE_SESSION_KEY) || '';
+  } catch {
+    // ignore
+  }
   const data = await rawRequest('/api/auth/exchange', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       code: codeInput,
-      sessionId: session.pkceSessionId,
-      codeVerifier: session.pkceCodeVerifier,
+      sessionId,
+      codeVerifier: verifier,
     }),
   });
   session.pkceSessionId = '';
   session.pkceCodeVerifier = '';
+  try {
+    sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+    sessionStorage.removeItem(PKCE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
   return setAuthFromResponse(data);
 }
 
