@@ -131,7 +131,9 @@ fun SearchScreen(
     onFollowToggle: (Long) -> Unit,
     onBookmarkToggle: (Illust) -> Unit,
     onMuteAuthor: (Author) -> Unit,
-    onDownload: (Illust) -> Unit
+    onDownload: (Illust) -> Unit,
+    onMuteIllust: ((Illust) -> Unit)? = null,
+    onReduceAuthorFrequency: ((Author) -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     val gridState = rememberLazyStaggeredGridState()
@@ -620,6 +622,9 @@ fun SearchScreen(
                                 onClick = { onSelectIllust(illust) },
                                 onBookmarkToggle = { onBookmarkToggle(illust) },
                                 onMuteAuthor = { onMuteAuthor(illust.author) },
+                                onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                                onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                                onOpenAuthor = { onOpenAuthor(illust.author) },
                                 onDownload = { onDownload(illust) }
                             )
                         }

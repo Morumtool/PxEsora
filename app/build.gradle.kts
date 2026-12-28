@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.pxviewplus.artkxz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = 5
+    versionName = "3.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -64,6 +64,17 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  bundle {
+    language {
+      enableSplit = false
+    }
+    density {
+      enableSplit = false
+    }
+    abi {
+      enableSplit = false
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

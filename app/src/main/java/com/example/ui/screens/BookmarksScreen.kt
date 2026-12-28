@@ -82,7 +82,10 @@ fun BookmarksScreen(
     onSelectIllust: (Illust) -> Unit,
     onBookmarkToggle: (Illust) -> Unit,
     onMuteAuthor: (Author) -> Unit,
-    onDownload: (Illust) -> Unit
+    onDownload: (Illust) -> Unit,
+    onMuteIllust: ((Illust) -> Unit)? = null,
+    onReduceAuthorFrequency: ((Author) -> Unit)? = null,
+    onOpenAuthor: ((Author) -> Unit)? = null
 ) {
     val gridState = rememberLazyStaggeredGridState()
 
@@ -303,6 +306,9 @@ fun BookmarksScreen(
                             onClick = { onSelectIllust(illust) },
                             onBookmarkToggle = { onBookmarkToggle(illust) },
                             onMuteAuthor = { onMuteAuthor(illust.author) },
+                            onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                            onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                            onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
                             onDownload = { onDownload(illust) }
                         )
                     }

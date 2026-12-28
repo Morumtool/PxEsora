@@ -18,16 +18,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -76,10 +81,14 @@ fun IllustCard(
     modifier: Modifier = Modifier,
     showMetadata: Boolean = true,
     imageQuality: ImageQuality = ImageQuality.LARGE,
-    hapticEnabled: Boolean = true
+    hapticEnabled: Boolean = true,
+    onMuteIllust: (() -> Unit)? = null,
+    onReduceAuthorFrequency: (() -> Unit)? = null,
+    onOpenAuthor: (() -> Unit)? = null
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
 
     val thumbUrl = when (imageQuality) {
         ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.squareMediumUrl }
@@ -336,16 +345,18 @@ fun IllustCard(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("この作者を非表示 (無制限)") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                    },
-                                    onClick = {
-                                        showMenu = false
-                                        onMuteAuthor()
-                                    }
-                                )
+                                if (onOpenAuthor != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("作者ページを開く") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Person, contentDescription = null, tint = PixivBlue)
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onOpenAuthor()
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("画像を保存") },
                                     leadingIcon = {
@@ -354,6 +365,57 @@ fun IllustCard(
                                     onClick = {
                                         showMenu = false
                                         onDownload()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("URLを共有") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Share, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(
+                                                Intent.EXTRA_TEXT,
+                                                "「${illust.title}」/「${illust.author.name}」\nhttps://www.pixiv.net/artworks/${illust.id}"
+                                            )
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "作品を共有"))
+                                    }
+                                )
+                                if (onMuteIllust != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("この作品を非表示") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onMuteIllust()
+                                        }
+                                    )
+                                }
+                                if (onReduceAuthorFrequency != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("この作者の出現頻度を減らす") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onReduceAuthorFrequency()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("この作者を非表示 (無制限)") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onMuteAuthor()
                                     }
                                 )
                             }

@@ -1,0 +1,144 @@
+name: Build & Release Single APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read app version
+        id: meta
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g')
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Failed to read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "Detected PxEsora v${VERSION_NAME} (code ${VERSION_CODE:-1})"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystore
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/my-upload-key.jks"
+            echo "KEYSTORE_PATH=${RUNNER_TEMP}/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
+            echo "Using release signing keystore from GitHub Secrets."
+          else
+            if [ -s debug.keystore.base64 ]; then
+              tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore
+              echo "Decoded debug.keystore from debug.keystore.base64."
+            elif [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated temporary debug.keystore."
+            fi
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+            echo "Using debugConfig signing (set KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets to build signed release APK)."
+          fi
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Build single universal APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          if [ "${{ steps.signing.outputs.build_type }}" = "release" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          else
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Expected APK not found at $APK_SRC" >&2
+            ls -la app/build/outputs/apk/** || true
+            exit 1
+          fi
+
+          OUT_APK="dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk"
+          cp "$APK_SRC" "$OUT_APK"
+          ls -lh "$OUT_APK"
+          sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
+          cat "${OUT_APK}.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PxEsora_v${{ steps.meta.outputs.version_name }}
+          path: dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with single APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version_name }}
+          target_commitish: ${{ github.sha }}
+          name: PxEsora v${{ steps.meta.outputs.version_name }}
+          body: |
+            Single universal APK built automatically by GitHub Actions (no Split APKs, safe for direct install & `adb install`).
+
+            - Version: `${{ steps.meta.outputs.version_name }}` (code `${{ steps.meta.outputs.version_code }}`)
+            - Variant: `${{ steps.signing.outputs.build_type }}`
+            - File: `PxEsora_v${{ steps.meta.outputs.version_name }}.apk`
+          files: |
+            dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk
+            dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk.sha256
+          draft: false
+          prerelease: false
+          make_latest: 'true'
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

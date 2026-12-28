@@ -10,9 +10,11 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.example.data.local.AppDatabase
 import com.example.data.local.LocalBookmarkEntity
+import com.example.data.local.MutedIllustEntity
 import com.example.data.local.MutedTagEntity
 import com.example.data.local.MutedUserEntity
 import com.example.data.local.SearchHistoryEntity
+import com.example.data.local.UserFrequencyWeightEntity
 import com.example.data.local.ViewingHistoryEntity
 import com.example.data.model.AccountProfileStats
 import com.example.data.model.AiFilter
@@ -92,8 +94,13 @@ class PixivRepository(
     // Observable mute states
     val mutedUsers: Flow<List<MutedUserEntity>> = muteDao.getAllMutedUsers()
     val mutedTags: Flow<List<MutedTagEntity>> = muteDao.getAllMutedTags()
+    val mutedIllusts: Flow<List<MutedIllustEntity>> = muteDao.getAllMutedIllusts()
+    val userFrequencyWeights: Flow<List<UserFrequencyWeightEntity>> = muteDao.getAllUserFrequencyWeights()
     val mutedUserIds: Flow<Set<Long>> = muteDao.observeMutedUserIds().map { it.toSet() }
     val mutedTagNames: Flow<Set<String>> = muteDao.observeMutedTagNames().map { it.toSet() }
+    val mutedIllustIds: Flow<Set<Long>> = muteDao.observeMutedIllustIds().map { it.toSet() }
+    val userFrequencyWeightMap: Flow<Map<Long, Int>> = muteDao.getAllUserFrequencyWeights()
+        .map { list -> list.associate { it.userId to it.weightPercent.coerceIn(10, 100) } }
 
     // Viewing history, search history, and bookmarks
     val viewingHistory: Flow<List<ViewingHistoryEntity>> = historyDao.getViewingHistory()
@@ -185,6 +192,27 @@ class PixivRepository(
     }
 
     /**
+     * Deterministic per-refresh-seed appearance probability check.
+     * Prevents UI flickering while still lowering the author's appearance rate across refreshes.
+     */
+    fun shouldPassFrequencyWeight(
+        illustId: Long,
+        authorId: Long,
+        userWeights: Map<Long, Int>,
+        frequencySeed: Long
+    ): Boolean {
+        val weight = userWeights[authorId] ?: return true
+        if (weight >= 100) return true
+        if (weight <= 0) return false
+        var hash = illustId xor (frequencySeed * 0x9E3779B97F4A7C15UL.toLong())
+        hash = (hash xor (hash ushr 30)) * 0xBF58476D1CE4E5B9UL.toLong()
+        hash = (hash xor (hash ushr 27)) * 0x94D049BB133111EBUL.toLong()
+        hash = hash xor (hash ushr 31)
+        val bucket = ((hash and Long.MAX_VALUE) % 100L).toInt()
+        return bucket < weight
+    }
+
+    /**
      * Core popularity sorting and multi-parameter filtering engine.
      */
     fun filterAndSort(
@@ -193,10 +221,18 @@ class PixivRepository(
         mutedIds: Set<Long>,
         mutedTags: Set<String>,
         bookmarkedIds: Set<Long> = emptySet(),
-        preserveOriginalOrder: Boolean = false
+        preserveOriginalOrder: Boolean = false,
+        mutedIllustIds: Set<Long> = emptySet(),
+        userWeights: Map<Long, Int> = emptyMap(),
+        applyUserFrequency: Boolean = true,
+        frequencySeed: Long = 0L
     ): List<Illust> {
         val filtered = list.filter { illust ->
+            if (mutedIllustIds.contains(illust.id)) return@filter false
             if (mutedIds.contains(illust.author.id)) return@filter false
+            if (applyUserFrequency && !shouldPassFrequencyWeight(illust.id, illust.author.id, userWeights, frequencySeed)) {
+                return@filter false
+            }
             if (illust.tags.any { tag -> mutedTags.contains(tag.name) }) return@filter false
             if (filter.negativeTags.any { negTag ->
                     illust.tags.any { it.name.contains(negTag, ignoreCase = true) }
@@ -263,9 +299,15 @@ class PixivRepository(
         }
     }
 
-    suspend fun getRecommendedIllusts(filter: FilterOptions, nextUrl: String? = null): PagedResult = withContext(Dispatchers.IO) {
+    suspend fun getRecommendedIllusts(
+        filter: FilterOptions,
+        nextUrl: String? = null,
+        frequencySeed: Long = 0L
+    ): PagedResult = withContext(Dispatchers.IO) {
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
@@ -285,14 +327,20 @@ class PixivRepository(
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
                 val rawList = body.illusts.map { it.toDomain() }
-                val processed = filterAndSort(rawList, filter, mutedIds, mutedTags, bookmarkedIds)
+                val processed = filterAndSort(
+                    rawList, filter, mutedIds, mutedTags, bookmarkedIds,
+                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
             }
         } catch (_: Exception) {
         }
 
         val fallback = if (nextUrl == null) {
-            filterAndSort(MockIllustData.sampleIllusts, filter, mutedIds, mutedTags, bookmarkedIds)
+            filterAndSort(
+                MockIllustData.sampleIllusts, filter, mutedIds, mutedTags, bookmarkedIds,
+                mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+            )
         } else {
             emptyList()
         }
@@ -302,9 +350,15 @@ class PixivRepository(
     /**
      * Get Recommended Manga (マンガタブ) from real Pixiv API
      */
-    suspend fun getMangaRecommended(filter: FilterOptions, nextUrl: String? = null): PagedResult = withContext(Dispatchers.IO) {
+    suspend fun getMangaRecommended(
+        filter: FilterOptions,
+        nextUrl: String? = null,
+        frequencySeed: Long = 0L
+    ): PagedResult = withContext(Dispatchers.IO) {
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
@@ -329,7 +383,10 @@ class PixivRepository(
                     filter.copy(illustType = IllustTypeFilter.ALL),
                     mutedIds,
                     mutedTags,
-                    bookmarkedIds
+                    bookmarkedIds,
+                    mutedIllustIds = mutedWorks,
+                    userWeights = weights,
+                    frequencySeed = frequencySeed
                 )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
             }
@@ -343,7 +400,10 @@ class PixivRepository(
                 filter.copy(illustType = IllustTypeFilter.ALL),
                 mutedIds,
                 mutedTags,
-                bookmarkedIds
+                bookmarkedIds,
+                mutedIllustIds = mutedWorks,
+                userWeights = weights,
+                frequencySeed = frequencySeed
             )
         } else {
             emptyList()
@@ -351,7 +411,12 @@ class PixivRepository(
         PagedResult(fallback, null, isDemo = true)
     }
 
-    suspend fun getFollowIllusts(filter: FilterOptions, restrict: String = "all", nextUrl: String? = null): PagedResult = withContext(Dispatchers.IO) {
+    suspend fun getFollowIllusts(
+        filter: FilterOptions,
+        restrict: String = "all",
+        nextUrl: String? = null,
+        frequencySeed: Long = 0L
+    ): PagedResult = withContext(Dispatchers.IO) {
         val authHeader = authManager.getAuthHeader()
         if (authHeader.isEmpty()) {
             return@withContext PagedResult(emptyList(), null, isDemo = true)
@@ -359,6 +424,8 @@ class PixivRepository(
 
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
 
         try {
@@ -370,7 +437,10 @@ class PixivRepository(
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
                 val rawList = body.illusts.map { it.toDomain() }
-                val processed = filterAndSort(rawList, filter, mutedIds, mutedTags, bookmarkedIds)
+                val processed = filterAndSort(
+                    rawList, filter, mutedIds, mutedTags, bookmarkedIds,
+                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
             }
         } catch (_: Exception) {
@@ -378,9 +448,16 @@ class PixivRepository(
         PagedResult(emptyList(), null, isDemo = true)
     }
 
-    suspend fun getRankings(mode: RankingMode, filter: FilterOptions, nextUrl: String? = null): PagedResult = withContext(Dispatchers.IO) {
+    suspend fun getRankings(
+        mode: RankingMode,
+        filter: FilterOptions,
+        nextUrl: String? = null,
+        frequencySeed: Long = 0L
+    ): PagedResult = withContext(Dispatchers.IO) {
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
@@ -399,7 +476,10 @@ class PixivRepository(
                     mutedIds,
                     mutedTags,
                     bookmarkedIds,
-                    preserveOriginalOrder = true
+                    preserveOriginalOrder = true,
+                    mutedIllustIds = mutedWorks,
+                    userWeights = weights,
+                    frequencySeed = frequencySeed
                 )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
             }
@@ -407,7 +487,10 @@ class PixivRepository(
         }
 
         val fallback = if (nextUrl == null) {
-            filterAndSort(MockIllustData.sampleIllusts, filter, mutedIds, mutedTags, bookmarkedIds)
+            filterAndSort(
+                MockIllustData.sampleIllusts, filter, mutedIds, mutedTags, bookmarkedIds,
+                mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+            )
         } else {
             emptyList()
         }
@@ -616,10 +699,13 @@ class PixivRepository(
         titlePriority: Boolean = false,
         pageBatchLimit: Int = 3,
         nextUrl: String? = null,
+        frequencySeed: Long = 0L,
         onProgress: suspend (currentCount: Int, totalEstimated: Int) -> Unit = { _, _ -> }
     ): PagedResult = withContext(Dispatchers.IO) {
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
@@ -710,7 +796,10 @@ class PixivRepository(
             collectedWorks
         }
 
-        val sorted = filterAndSort(titleFiltered, effectiveFilter, mutedIds, mutedTags, bookmarkedIds)
+        val sorted = filterAndSort(
+            titleFiltered, effectiveFilter, mutedIds, mutedTags, bookmarkedIds,
+            mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+        )
 
         if (nextUrl == null && cleanQuery.isNotEmpty()) {
             searchHistoryDao.insertOrUpdate(
@@ -727,33 +816,75 @@ class PixivRepository(
         PagedResult(sorted, lastNextUrl, isDemo = isDemo)
     }
 
-    suspend fun getUserIllusts(userId: Long, filter: FilterOptions): List<Illust> = withContext(Dispatchers.IO) {
-        val mutedIds = mutedUserIds.first()
-        val mutedTags = mutedTagNames.first()
+    /**
+     * Fetches raw paged user works (illust or manga) so the Author Detail screen can
+     * search tags, filter, sort, and paginate across the creator's entire portfolio locally.
+     */
+    suspend fun getUserIllustsPaged(
+        userId: Long,
+        type: String = "illust",
+        nextUrl: String? = null
+    ): PagedResult = withContext(Dispatchers.IO) {
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
         if (authHeader.isNotEmpty()) {
             try {
-                val response = PixivNetworkClient.apiService.getUserIllusts(
-                    authHeader = authHeader,
-                    userId = userId
-                )
+                val response = if (!nextUrl.isNullOrEmpty()) {
+                    PixivNetworkClient.apiService.getNextIllustPage(
+                        authHeader = authHeader,
+                        nextUrl = nextUrl
+                    )
+                } else {
+                    PixivNetworkClient.apiService.getUserIllusts(
+                        authHeader = authHeader,
+                        userId = userId,
+                        type = type
+                    )
+                }
                 if (response.isSuccessful && response.body() != null) {
-                    val raw = response.body()!!.illusts.map { it.toDomain() }
-                    return@withContext filterAndSort(raw, filter, mutedIds, mutedTags, bookmarkedIds)
+                    val body = response.body()!!
+                    val items = body.illusts.map { dto ->
+                        val item = dto.toDomain()
+                        if (bookmarkedIds.contains(item.id)) item.copy(isBookmarked = true) else item
+                    }
+                    return@withContext PagedResult(items, body.nextUrl, isDemo = false)
                 }
             } catch (_: Exception) {
             }
         }
 
-        val fallback = MockIllustData.sampleIllusts.filter { it.author.id == userId }
-        filterAndSort(fallback, filter, mutedIds, mutedTags, bookmarkedIds)
+        val fallback = if (nextUrl == null) {
+            MockIllustData.sampleIllusts.filter {
+                it.author.id == userId && (type == "all" || (type == "manga" && it.type == "manga") || (type == "illust" && it.type != "manga"))
+            }
+        } else {
+            emptyList()
+        }
+        PagedResult(fallback, null, isDemo = true)
     }
 
-    suspend fun getRelatedIllusts(illustId: Long, filter: FilterOptions): List<Illust> = withContext(Dispatchers.IO) {
+    suspend fun getUserIllusts(userId: Long, filter: FilterOptions): List<Illust> = withContext(Dispatchers.IO) {
+        val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
+        val page = getUserIllustsPaged(userId, "illust", null)
+        // Intentionally ignore author mute & frequency weight when viewing that author directly
+        filterAndSort(
+            page.illusts, filter, emptySet(), mutedTags, bookmarkedIds,
+            mutedIllustIds = mutedWorks, applyUserFrequency = false
+        )
+    }
+
+    suspend fun getRelatedIllusts(
+        illustId: Long,
+        filter: FilterOptions,
+        frequencySeed: Long = 0L
+    ): List<Illust> = withContext(Dispatchers.IO) {
         val mutedIds = mutedUserIds.first()
         val mutedTags = mutedTagNames.first()
+        val mutedWorks = mutedIllustIds.first()
+        val weights = userFrequencyWeightMap.first()
         val bookmarkedIds = bookmarkDao.getAllBookmarks().first().map { it.illustId }.toSet()
         val authHeader = authManager.getAuthHeader()
 
@@ -765,14 +896,20 @@ class PixivRepository(
                 )
                 if (response.isSuccessful && response.body() != null) {
                     val raw = response.body()!!.illusts.map { it.toDomain() }
-                    return@withContext filterAndSort(raw, filter, mutedIds, mutedTags, bookmarkedIds).take(12)
+                    return@withContext filterAndSort(
+                        raw, filter, mutedIds, mutedTags, bookmarkedIds,
+                        mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                    ).take(12)
                 }
             } catch (_: Exception) {
             }
         }
 
         val fallback = MockIllustData.sampleIllusts.filter { it.id != illustId }
-        filterAndSort(fallback, filter, mutedIds, mutedTags, bookmarkedIds).take(6)
+        filterAndSort(
+            fallback, filter, mutedIds, mutedTags, bookmarkedIds,
+            mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+        ).take(6)
     }
 
     suspend fun getUserBookmarks(
@@ -1011,6 +1148,56 @@ class PixivRepository(
     suspend fun clearAllMutes() = withContext(Dispatchers.IO) {
         muteDao.clearAllMutedUsers()
         muteDao.clearAllMutedTags()
+        muteDao.clearAllMutedIllusts()
+        muteDao.clearAllUserFrequencyWeights()
+    }
+
+    // --- Per-Illust Mute ---
+    suspend fun muteIllust(illust: Illust) = withContext(Dispatchers.IO) {
+        muteDao.insertMutedIllust(
+            MutedIllustEntity(
+                illustId = illust.id,
+                title = illust.title,
+                authorId = illust.author.id,
+                authorName = illust.author.name,
+                thumbnailUrl = illust.mediumUrl
+            )
+        )
+    }
+
+    suspend fun unmuteIllust(illustId: Long) = withContext(Dispatchers.IO) {
+        muteDao.deleteMutedIllust(illustId)
+    }
+
+    suspend fun clearAllMutedIllusts() = withContext(Dispatchers.IO) {
+        muteDao.clearAllMutedIllusts()
+    }
+
+    // --- Per-Author Frequency Reduction (10..100%) ---
+    suspend fun setUserFrequencyWeight(author: Author, weightPercent: Int) = withContext(Dispatchers.IO) {
+        val clamped = weightPercent.coerceIn(10, 100)
+        if (clamped >= 100) {
+            muteDao.deleteUserFrequencyWeight(author.id)
+        } else {
+            muteDao.insertUserFrequencyWeight(
+                UserFrequencyWeightEntity(
+                    userId = author.id,
+                    userName = author.name,
+                    userAccount = author.account,
+                    avatarUrl = author.avatarUrl,
+                    weightPercent = clamped,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun removeUserFrequencyWeight(userId: Long) = withContext(Dispatchers.IO) {
+        muteDao.deleteUserFrequencyWeight(userId)
+    }
+
+    suspend fun clearAllUserFrequencyWeights() = withContext(Dispatchers.IO) {
+        muteDao.clearAllUserFrequencyWeights()
     }
 
     // --- Bookmarking Actions (Optimistic local + Rate-limit-protected sync queue) ---

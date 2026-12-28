@@ -22,31 +22,42 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,6 +66,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -74,14 +87,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import coil.compose.AsyncImage
+import com.example.BuildConfig
+import com.example.data.model.AccountProfileStats
 import com.example.data.model.AiFilter
 import com.example.data.model.AppSettings
 import com.example.data.model.BookmarkToastMode
@@ -89,13 +106,17 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.ImageQuality
 import com.example.data.model.PixivUser
 import com.example.data.model.SaveFilenameFormat
-import com.example.data.model.AccountProfileStats
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.StartTabOption
+import com.example.data.update.GitHubUpdateChecker
+import com.example.data.update.UpdateInfo
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivCyan
+import com.example.util.ApkExporter
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalCoilApi::class)
@@ -123,15 +144,103 @@ fun ProfileScreen(
     onClearHistory: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onClearImageCache: () -> Unit,
-    onResetAllSettings: () -> Unit
+    onResetAllSettings: () -> Unit,
+    ugoiraCacheSizeBytes: Long = 0L,
+    onClearUgoiraCache: () -> Unit = {},
+    availableUpdate: UpdateInfo? = null,
+    isCheckingUpdate: Boolean = false,
+    lastUpdateStatus: String? = null,
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: (UpdateInfo) -> Unit = {},
+    onOpenReleasesPage: (String) -> Unit = {},
+    onExportApk: () -> Unit = {},
+    onShareApk: () -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var showResetDialog by remember { mutableStateOf(false) }
+    var showRepoDialog by remember { mutableStateOf(false) }
+    var repoInput by remember(appSettings.githubRepo) { mutableStateOf(appSettings.githubRepo) }
     var cacheSizeLabel by remember { mutableStateOf("計測中...") }
+    var ugoiraClearedLocal by remember { mutableStateOf(false) }
+    var adbCopied by remember { mutableStateOf(false) }
+
+    val apkInstallInfo = remember(context) { ApkExporter.getInstallInfo(context) }
+    val apkSizeLabel = remember(apkInstallInfo) {
+        val bytes = apkInstallInfo.totalSizeBytes
+        if (bytes > 0L) String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0)) else "不明"
+    }
+    val exportFileName = remember(context) {
+        ApkExporter.defaultExportFileName(context, BuildConfig.VERSION_NAME)
+    }
+    val adbInstallCommand = remember(context) {
+        ApkExporter.buildAdbInstallCommand(context)
+    }
+    val ugoiraCacheLabel = remember(ugoiraCacheSizeBytes, ugoiraClearedLocal) {
+        val bytes = if (ugoiraClearedLocal) 0L else ugoiraCacheSizeBytes
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+    val lastCheckedLabel = remember(appSettings.lastUpdateCheckAt) {
+        if (appSettings.lastUpdateCheckAt <= 0L) {
+            "未確認"
+        } else {
+            SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN)
+                .format(Date(appSettings.lastUpdateCheckAt))
+        }
+    }
 
     LaunchedEffect(Unit) {
         val bytes = Coil.imageLoader(context).diskCache?.size ?: 0L
         cacheSizeLabel = String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+
+    if (showRepoDialog) {
+        AlertDialog(
+            onDismissRequest = { showRepoDialog = false },
+            title = { Text("GitHubリポジトリ設定") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "「owner/repo」またはGitHub URLを入力してください。Releasesの最新.apkを参照します。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = { Text("リポジトリ") },
+                        placeholder = { Text("例: morumtool/PxEsora") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_repo_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val normalized = GitHubUpdateChecker.normalizeRepoPath(repoInput)
+                        val saved = if (normalized.isNotEmpty()) normalized else repoInput.trim()
+                        onUpdateSettings(
+                            appSettings.copy(
+                                githubRepo = saved,
+                                dismissedVersionTag = ""
+                            )
+                        )
+                        showRepoDialog = false
+                    },
+                    modifier = Modifier.testTag("github_repo_save_button")
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRepoDialog = false }) { Text("キャンセル") }
+            }
+        )
     }
 
     if (showResetDialog) {
@@ -196,10 +305,10 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    if (currentUser?.avatarUrl?.isNotEmpty() == true && !currentUser.isGuest) {
+                    if (!currentUser?.avatarUrl.isNullOrEmpty()) {
                         AsyncImage(
-                            model = currentUser.avatarUrl,
-                            contentDescription = currentUser.name,
+                            model = currentUser?.avatarUrl,
+                            contentDescription = currentUser?.name ?: "アカウント",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(56.dp)
@@ -209,7 +318,7 @@ fun ProfileScreen(
                     } else {
                         Icon(
                             imageVector = Icons.Default.AccountCircle,
-                            contentDescription = "ゲスト",
+                            contentDescription = "アカウント",
                             tint = PixivBlue,
                             modifier = Modifier.size(56.dp)
                         )
@@ -220,7 +329,7 @@ fun ProfileScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = currentUser?.name ?: "ゲスト",
+                                text = currentUser?.name ?: "Pixivアカウント",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -242,7 +351,7 @@ fun ProfileScreen(
                             }
                         }
                         Text(
-                            text = if (currentUser?.isGuest == true) "未ログイン（設定は端末に自動保存）" else "@${currentUser?.account} • ID:${currentUser?.id}",
+                            text = "@${currentUser?.account.orEmpty()} • ID:${currentUser?.id ?: 0L}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -252,21 +361,21 @@ fun ProfileScreen(
                 Button(
                     onClick = onOpenLoginDialog,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (currentUser?.isGuest == true) PixivBlue else MaterialTheme.colorScheme.surfaceVariant
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.testTag("profile_login_button")
                 ) {
                     Text(
-                        text = if (currentUser?.isGuest == true) "ログイン" else "アカウント",
+                        text = "アカウント",
                         fontWeight = FontWeight.Bold,
-                        color = if (currentUser?.isGuest == true) Color.White else MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
             // Real account stats synced from v1/user/detail
-            if (currentUser != null && !currentUser.isGuest && accountStats != null) {
+            if (currentUser != null && accountStats != null) {
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     thickness = 0.5.dp,
@@ -303,7 +412,7 @@ fun ProfileScreen(
         // Section 1: Account Sync & Quick Management
         SectionHeader("アカウント連携 & 管理")
         SettingsCard {
-            if (currentUser != null && !currentUser.isGuest) {
+            if (currentUser != null) {
                 SettingMenuRow(
                     icon = Icons.Default.Sync,
                     title = "アカウントデータを今すぐ同期",
@@ -329,11 +438,7 @@ fun ProfileScreen(
             SettingMenuRow(
                 icon = Icons.Default.History,
                 title = "閲覧履歴 (グリッド表示)",
-                subtitle = if (currentUser != null && !currentUser.isGuest) {
-                    "pixiv同期: ${accountHistoryCount}件 / 端末履歴: ${historyCount}件"
-                } else {
-                    "端末履歴: ${historyCount}件 / 検索履歴: ${searchHistoryCount}件"
-                },
+                subtitle = "pixiv同期: ${accountHistoryCount}件 / 端末履歴: ${historyCount}件",
                 onClick = onOpenHistory
             )
             SettingDivider()
@@ -531,6 +636,30 @@ fun ProfileScreen(
             )
             SettingDivider()
             SettingMenuRow(
+                icon = Icons.Default.Movie,
+                title = "うごイラキャッシュを削除",
+                subtitle = "展開済みアニメーションフレーム • 現在: $ugoiraCacheLabel",
+                onClick = {
+                    onClearUgoiraCache()
+                    ugoiraClearedLocal = true
+                }
+            )
+            SettingDivider()
+            SettingMenuRow(
+                icon = Icons.Default.Upload,
+                title = "設定・非表示リストをバックアップ (JSON)",
+                subtitle = "フィルター・ミュート・出現頻度設定を保存（トークン除外）",
+                onClick = onExportBackup
+            )
+            SettingDivider()
+            SettingMenuRow(
+                icon = Icons.Default.Download,
+                title = "バックアップから復元 (JSON)",
+                subtitle = "端末のJSONファイルから設定とミュートをインポート",
+                onClick = onImportBackup
+            )
+            SettingDivider()
+            SettingMenuRow(
                 icon = Icons.Default.History,
                 title = "閲覧履歴をクリア",
                 subtitle = "現在の履歴: ${historyCount}件",
@@ -552,9 +681,216 @@ fun ProfileScreen(
             )
         }
 
+        // Section 6: APK Export & GitHub Auto-Update
+        SectionHeader("配布 & 更新 (GitHub / APK)")
+        SettingsCard {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Button(
+                    onClick = onExportApk,
+                    colors = ButtonDefaults.buttonColors(containerColor = PixivBlue),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("export_apk_button")
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (apkInstallInfo.isSplitInstall) ".apks書き出し" else "APK書き出し",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onShareApk,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("share_apk_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (apkInstallInfo.isSplitInstall) ".apksを共有" else "APKを共有",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Text(
+                text = "書き出し形式: $exportFileName ($apkSizeLabel)" +
+                    if (apkInstallInfo.isSplitInstall) " • Split ${apkInstallInfo.entryList.size}ファイル" else " • 単体APK",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            )
+            if (apkInstallInfo.isSplitInstall) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Split APK構成を検出しました",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "この端末はGoogle Play等からSplit APK構成で導入されています。単体インストール可能な .apk はGitHubへpushするとGitHub Actionsが自動でReleasesに生成します。端末から書き出す場合は全split入りの .apks (ZIP) 形式になります。",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            lineHeight = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(adbInstallCommand))
+                                adbCopied = true
+                            },
+                            modifier = Modifier.testTag("copy_adb_install_multiple_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (adbCopied) "adb install-multiple コマンドをコピーしました" else "adb install-multiple コマンドをコピー",
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+            SettingDivider()
+            SettingSwitchRow(
+                icon = Icons.Default.SystemUpdate,
+                title = "起動時に更新を自動確認",
+                subtitle = "新バージョンがある時だけ控えめに通知します",
+                checked = appSettings.autoUpdateCheckEnabled,
+                onCheckedChange = { onUpdateSettings(appSettings.copy(autoUpdateCheckEnabled = it)) }
+            )
+            SettingDivider()
+            SettingChipsRow(
+                icon = Icons.Default.Sync,
+                title = "自動確認の頻度",
+                options = listOf(
+                    24 to "毎日",
+                    168 to "週1回",
+                    0 to "手動のみ"
+                ),
+                selected = appSettings.updateCheckIntervalHours,
+                onSelected = { onUpdateSettings(appSettings.copy(updateCheckIntervalHours = it)) }
+            )
+            SettingDivider()
+            SettingMenuRow(
+                icon = Icons.Default.Link,
+                title = "GitHubリポジトリ設定",
+                subtitle = appSettings.githubRepo.ifBlank { "未設定（例: morumtool/PxEsora）" },
+                onClick = {
+                    repoInput = appSettings.githubRepo
+                    showRepoDialog = true
+                }
+            )
+            SettingDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isCheckingUpdate) { onCheckForUpdates() }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("check_updates_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            color = PixivBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            tint = PixivBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = if (isCheckingUpdate) "更新を確認中..." else "今すぐ更新を確認",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PixivBlue
+                        )
+                        Text(
+                            text = lastUpdateStatus ?: "最終確認: $lastCheckedLabel",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (availableUpdate != null) {
+                    Badge(containerColor = PixivBlue) { Text(availableUpdate.tagName) }
+                }
+            }
+            if (availableUpdate != null) {
+                Surface(
+                    color = PixivBlue.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "新バージョン ${availableUpdate.tagName}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PixivBlue
+                            )
+                            Text(
+                                text = "GitHubからAPKをダウンロードして更新",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onDownloadUpdate(availableUpdate) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PixivBlue),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text(if (availableUpdate.apkDownloadUrl != null) "APK取得" else "開く", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
 
-        // App Info Card
+        // App Info & Diagnostics Card
         Card(
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = PixivCyan.copy(alpha = 0.08f)),
@@ -562,25 +898,36 @@ fun ProfileScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(16.dp)
-            ) {
-                Icon(Icons.Default.Info, contentDescription = null, tint = PixivCyan)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "PxEsora について",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = PixivBlue
-                    )
-                    Text(
-                        text = "Version 1.2.0 • 非公式pixivサードパーティクライアント\n設定永続化・タグ補完・ID/ユーザー検索・注目のタグ・マンガタブ・連続ブックマーク保護・全画面ビューアーを搭載。",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = PixivCyan)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "PxEsora について",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = PixivBlue
+                        )
+                        Text(
+                            text = "Version ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) • 非公式pixivクライアント\nID: ${context.packageName} • APK: $apkSizeLabel",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+                val releasesUrl = GitHubUpdateChecker.buildReleasesPageUrl(appSettings.githubRepo)
+                if (releasesUrl != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = { onOpenReleasesPage(releasesUrl) },
+                        modifier = Modifier.testTag("open_github_releases_button")
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("GitHub Releasesを開く", fontSize = 12.sp)
+                    }
                 }
             }
         }

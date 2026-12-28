@@ -94,7 +94,8 @@ class PixivAuthManager(private val context: Context) {
                     refreshAccessToken(refreshToken)
                 }
             } else {
-                setGuestMode()
+                _currentUser.value = null
+                _accessToken.value = null
             }
         } finally {
             _isSessionLoaded.value = true
@@ -115,20 +116,6 @@ class PixivAuthManager(private val context: Context) {
             context.dataStore.edit { it.remove(KEY_PENDING_CODE_VERIFIER) }
         }
         return verifier
-    }
-
-    fun setGuestMode() {
-        val guestUser = PixivUser(
-            id = 0L,
-            name = "未ログイン（ゲスト）",
-            account = "guest",
-            avatarUrl = "https://s.pximg.net/common/images/no_profile.png",
-            isPremium = false,
-            isGuest = true
-        )
-        _currentUser.value = guestUser
-        _accessToken.value = null
-        _authVersion.value += 1
     }
 
     /**
@@ -269,7 +256,9 @@ class PixivAuthManager(private val context: Context) {
             }
         }
         currentRefreshToken = null
-        setGuestMode()
+        _accessToken.value = null
+        _currentUser.value = null
+        _authVersion.value += 1
     }
 
     fun getAuthHeader(): String {
@@ -284,6 +273,6 @@ class PixivAuthManager(private val context: Context) {
     fun getCurrentUserId(): Long = _currentUser.value?.id ?: 0L
 
     fun isUserLoggedIn(): Boolean {
-        return _accessToken.value != null && _currentUser.value?.isGuest == false
+        return !_accessToken.value.isNullOrEmpty() && _currentUser.value != null
     }
 }

@@ -254,4 +254,24 @@ data class PixivMutedUserItemDto(
     @Json(name = "user") val user: PixivUserDto? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class PixivUgoiraMetadataResponse(
+    @Json(name = "ugoira_metadata") val ugoiraMetadata: PixivUgoiraMetadataDto? = null
+)
 
+@JsonClass(generateAdapter = true)
+data class PixivUgoiraMetadataDto(
+    @Json(name = "zip_urls") val zipUrls: PixivUgoiraZipUrlsDto? = null,
+    @Json(name = "frames") val frames: List<PixivUgoiraFrameDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class PixivUgoiraZipUrlsDto(
+    @Json(name = "medium") val medium: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PixivUgoiraFrameDto(
+    @Json(name = "file") val file: String,
+    @Json(name = "delay") val delay: Int = 60
+)

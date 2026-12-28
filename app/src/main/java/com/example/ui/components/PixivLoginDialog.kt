@@ -62,7 +62,6 @@ fun PixivLoginDialog(
     onStartBrowserLogin: () -> Unit,
     onStartOAuthWebLogin: () -> Unit,
     onLoginWithToken: (refreshToken: String) -> Unit,
-    onSwitchGuestMode: () -> Unit,
     onLogout: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -109,7 +108,7 @@ fun PixivLoginDialog(
                 }
 
                 // Current Status Card
-                if (currentUser != null && !currentUser.isGuest) {
+                if (currentUser != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Card(
                         colors = CardDefaults.cardColors(
@@ -149,11 +148,6 @@ fun PixivLoginDialog(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         text = { Text("トークン") }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = { Text("ゲスト") }
                     )
                 }
 
@@ -282,30 +276,6 @@ fun PixivLoginDialog(
                                 .height(48.dp)
                         ) {
                             Text("トークンで連携してログイン", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    2 -> {
-                        Text(
-                            text = "ログインせずにお試し閲覧します。公開ランキングや絞り込み機能、無制限非表示機能を試せます。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                onSwitchGuestMode()
-                                onDismiss()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = PixivBlue),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Text("ゲストモードで利用", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

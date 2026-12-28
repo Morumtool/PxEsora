@@ -63,7 +63,9 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.PixivUser
 import com.example.data.model.SortOrder
+import com.example.data.update.UpdateInfo
 import com.example.ui.components.IllustCard
+import com.example.ui.components.UpdateBannerCard
 import com.example.ui.theme.PixivBlue
 import com.example.ui.viewmodel.HomeFeedMode
 
@@ -91,7 +93,14 @@ fun HomeScreen(
     onBookmarkToggle: (Illust) -> Unit,
     onMuteAuthor: (Author) -> Unit,
     onDownload: (Illust) -> Unit,
-    onResetFilter: () -> Unit
+    onResetFilter: () -> Unit,
+    onMuteIllust: ((Illust) -> Unit)? = null,
+    onReduceAuthorFrequency: ((Author) -> Unit)? = null,
+    onOpenAuthor: ((Author) -> Unit)? = null,
+    availableUpdate: UpdateInfo? = null,
+    onDownloadUpdate: (UpdateInfo) -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
+    onSkipUpdateVersion: (String) -> Unit = {}
 ) {
     val gridState = rememberLazyStaggeredGridState()
 
@@ -126,7 +135,7 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (currentUser?.isGuest == true) "ゲスト" else currentUser?.name ?: "",
+                    text = currentUser?.name ?: "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -181,16 +190,16 @@ fun HomeScreen(
                 }
 
                 IconButton(onClick = onOpenLogin, modifier = Modifier.testTag("home_login_button")) {
-                    if (currentUser?.avatarUrl?.isNotEmpty() == true && !currentUser.isGuest) {
+                    if (!currentUser?.avatarUrl.isNullOrEmpty()) {
                         AsyncImage(
-                            model = currentUser.avatarUrl,
-                            contentDescription = currentUser.name,
+                            model = currentUser?.avatarUrl,
+                            contentDescription = currentUser?.name ?: "アカウント",
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
                         )
                     } else {
-                        Icon(Icons.Default.AccountCircle, contentDescription = "ログイン", tint = PixivBlue)
+                        Icon(Icons.Default.AccountCircle, contentDescription = "アカウント", tint = PixivBlue)
                     }
                 }
             }
@@ -239,40 +248,13 @@ fun HomeScreen(
             }
         }
 
-        // Login Banner for Guest
-        if (currentUser?.isGuest == true) {
-            Surface(
-                color = PixivBlue.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("pixivにログイン", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PixivBlue)
-                        Text(
-                            "ブラウザで連携するとおすすめ・フォロー新着・マンガ・ブクマを自動同期します",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = onOpenLogin,
-                        colors = ButtonDefaults.buttonColors(containerColor = PixivBlue),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Text("ログイン", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
+        // Non-intrusive GitHub Release Update Banner
+        UpdateBannerCard(
+            updateInfo = availableUpdate,
+            onDownloadClick = onDownloadUpdate,
+            onDismissSession = onDismissUpdateBanner,
+            onSkipVersion = onSkipUpdateVersion
+        )
 
         // Quick Sort Bar
         Row(
@@ -330,19 +312,12 @@ fun HomeScreen(
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Text(
-                            text = if (homeFeedMode == HomeFeedMode.FOLLOWING && currentUser?.isGuest == true)
-                                "フォロー新着を見るにはログインが必要です"
-                            else
-                                "該当する作品が見つかりませんでした",
+                            text = "該当する作品が見つかりませんでした",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        if (homeFeedMode == HomeFeedMode.FOLLOWING && currentUser?.isGuest == true) {
-                            Button(onClick = onOpenLogin) { Text("ログインする") }
-                        } else {
-                            Button(onClick = onResetFilter) { Text("絞り込みをリセット") }
-                        }
+                        Button(onClick = onResetFilter) { Text("絞り込みをリセット") }
                     }
                 }
             } else {
@@ -363,6 +338,9 @@ fun HomeScreen(
                             onClick = { onSelectIllust(illust) },
                             onBookmarkToggle = { onBookmarkToggle(illust) },
                             onMuteAuthor = { onMuteAuthor(illust.author) },
+                            onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                            onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                            onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
                             onDownload = { onDownload(illust) }
                         )
                     }

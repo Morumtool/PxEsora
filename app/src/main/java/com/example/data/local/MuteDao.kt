@@ -52,4 +52,39 @@ interface MuteDao {
 
     @Query("DELETE FROM muted_tags")
     suspend fun clearAllMutedTags()
+
+    // --- Muted Illusts ---
+    @Query("SELECT * FROM muted_illusts ORDER BY mutedAt DESC")
+    fun getAllMutedIllusts(): Flow<List<MutedIllustEntity>>
+
+    @Query("SELECT illustId FROM muted_illusts")
+    suspend fun getMutedIllustIds(): List<Long>
+
+    @Query("SELECT illustId FROM muted_illusts")
+    fun observeMutedIllustIds(): Flow<List<Long>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMutedIllust(illust: MutedIllustEntity)
+
+    @Query("DELETE FROM muted_illusts WHERE illustId = :illustId")
+    suspend fun deleteMutedIllust(illustId: Long)
+
+    @Query("DELETE FROM muted_illusts")
+    suspend fun clearAllMutedIllusts()
+
+    // --- User Appearance Frequency Weights ---
+    @Query("SELECT * FROM user_frequency_weights ORDER BY updatedAt DESC")
+    fun getAllUserFrequencyWeights(): Flow<List<UserFrequencyWeightEntity>>
+
+    @Query("SELECT * FROM user_frequency_weights")
+    suspend fun getUserFrequencyWeightsOnce(): List<UserFrequencyWeightEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertUserFrequencyWeight(weight: UserFrequencyWeightEntity)
+
+    @Query("DELETE FROM user_frequency_weights WHERE userId = :userId")
+    suspend fun deleteUserFrequencyWeight(userId: Long)
+
+    @Query("DELETE FROM user_frequency_weights")
+    suspend fun clearAllUserFrequencyWeights()
 }

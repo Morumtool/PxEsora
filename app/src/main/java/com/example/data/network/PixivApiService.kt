@@ -111,6 +111,12 @@ interface PixivApiService {
         @Query("illust_id") illustId: Long
     ): Response<PixivIllustDetailResponse>
 
+    @GET("v1/ugoira/metadata")
+    suspend fun getUgoiraMetadata(
+        @Header("Authorization") authHeader: String,
+        @Query("illust_id") illustId: Long
+    ): Response<PixivUgoiraMetadataResponse>
+
     @GET("v1/trending-tags/illust")
     suspend fun getTrendingTags(
         @Header("Authorization") authHeader: String,

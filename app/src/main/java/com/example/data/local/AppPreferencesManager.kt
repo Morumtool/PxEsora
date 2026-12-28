@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -57,6 +58,11 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_HIDE_MUTED_BM = booleanPreferencesKey("auto_hide_muted_bookmarks")
     private val KEY_GRID_COLUMNS = intPreferencesKey("grid_columns")
     private val KEY_CONFIRM_MUTE = booleanPreferencesKey("confirm_before_mute")
+    private val KEY_GITHUB_REPO = stringPreferencesKey("github_repo")
+    private val KEY_AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check_enabled")
+    private val KEY_UPDATE_INTERVAL_HOURS = intPreferencesKey("update_check_interval_hours")
+    private val KEY_LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+    private val KEY_DISMISSED_VERSION_TAG = stringPreferencesKey("dismissed_version_tag")
 
     suspend fun loadFilterOptions(): FilterOptions {
         val prefs = context.settingsDataStore.data.first()
@@ -109,7 +115,12 @@ class AppPreferencesManager(private val context: Context) {
             deepSearchPages = (prefs[KEY_DEEP_SEARCH_PAGES] ?: 3).coerceIn(1, 6),
             autoHideMutedInBookmarks = prefs[KEY_HIDE_MUTED_BM] ?: false,
             gridColumns = (prefs[KEY_GRID_COLUMNS] ?: 2).coerceIn(2, 3),
-            confirmBeforeMute = prefs[KEY_CONFIRM_MUTE] ?: true
+            confirmBeforeMute = prefs[KEY_CONFIRM_MUTE] ?: true,
+            githubRepo = prefs[KEY_GITHUB_REPO] ?: "morumtool/PxEsora",
+            autoUpdateCheckEnabled = prefs[KEY_AUTO_UPDATE_CHECK] ?: true,
+            updateCheckIntervalHours = prefs[KEY_UPDATE_INTERVAL_HOURS] ?: 24,
+            lastUpdateCheckAt = prefs[KEY_LAST_UPDATE_CHECK_AT] ?: 0L,
+            dismissedVersionTag = prefs[KEY_DISMISSED_VERSION_TAG] ?: ""
         )
     }
 
@@ -129,6 +140,11 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_HIDE_MUTED_BM] = settings.autoHideMutedInBookmarks
             prefs[KEY_GRID_COLUMNS] = settings.gridColumns
             prefs[KEY_CONFIRM_MUTE] = settings.confirmBeforeMute
+            prefs[KEY_GITHUB_REPO] = settings.githubRepo
+            prefs[KEY_AUTO_UPDATE_CHECK] = settings.autoUpdateCheckEnabled
+            prefs[KEY_UPDATE_INTERVAL_HOURS] = settings.updateCheckIntervalHours
+            prefs[KEY_LAST_UPDATE_CHECK_AT] = settings.lastUpdateCheckAt
+            prefs[KEY_DISMISSED_VERSION_TAG] = settings.dismissedVersionTag
         }
     }
 

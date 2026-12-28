@@ -46,7 +46,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +82,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.Author
 import com.example.data.model.Illust
+import com.example.data.ugoira.UgoiraRepository
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
 import com.example.ui.theme.PixivPink
@@ -104,7 +107,11 @@ fun IllustDetailScreen(
     onSetWallpaper: (pageIndex: Int) -> Unit,
     onOpenRelated: (Illust) -> Unit,
     onNotify: (String) -> Unit,
-    imageQuality: com.example.data.model.ImageQuality = com.example.data.model.ImageQuality.LARGE
+    imageQuality: com.example.data.model.ImageQuality = com.example.data.model.ImageQuality.LARGE,
+    ugoiraRepository: UgoiraRepository? = null,
+    authorFrequencyWeightPercent: Int = 100,
+    onMuteIllust: ((Illust) -> Unit)? = null,
+    onUpdateAuthorWeight: ((Author, Int) -> Unit)? = null
 ) {
     BackHandler { onBack() }
 
@@ -113,6 +120,8 @@ fun IllustDetailScreen(
     val pagerState = rememberPagerState(pageCount = { totalPages })
 
     var showMuteAuthorDialog by remember { mutableStateOf(false) }
+    var showMuteIllustDialog by remember { mutableStateOf(false) }
+    var showWeightSheet by remember { mutableStateOf(false) }
     var selectedTagToMute by remember { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showFullScreen by remember { mutableStateOf(false) }
@@ -125,9 +134,47 @@ fun IllustDetailScreen(
             onBookmarkToggle = onBookmarkToggle,
             onDownloadPage = onDownload,
             onDownloadAll = onDownloadAll,
-            onSetWallpaper = onSetWallpaper
+            onSetWallpaper = onSetWallpaper,
+            ugoiraRepository = ugoiraRepository,
+            onMessage = { msg, _ -> onNotify(msg) }
         )
         return
+    }
+
+    if (showWeightSheet && onUpdateAuthorWeight != null) {
+        FrequencyWeightSheet(
+            author = illust.author,
+            currentWeightPercent = authorFrequencyWeightPercent,
+            onApplyWeight = { w -> onUpdateAuthorWeight(illust.author, w) },
+            onDismiss = { showWeightSheet = false }
+        )
+    }
+
+    if (showMuteIllustDialog && onMuteIllust != null) {
+        AlertDialog(
+            onDismissRequest = { showMuteIllustDialog = false },
+            icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("この作品を非表示にしますか？") },
+            text = {
+                Text("「${illust.title}」のみをフィードから非表示にします。作者の他の作品は表示されたままです（管理画面からいつでも解除可能）。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMuteIllustDialog = false
+                        onMuteIllust(illust)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("非表示にする")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMuteIllustDialog = false }) {
+                    Text("キャンセル")
+                }
+            }
+        )
     }
 
     if (showMuteAuthorDialog) {
@@ -271,6 +318,32 @@ fun IllustDetailScreen(
                                     onSetWallpaper(pagerState.currentPage)
                                 }
                             )
+                            if (onMuteIllust != null) {
+                                DropdownMenuItem(
+                                    text = { Text("この作品を非表示") },
+                                    leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showMuteIllustDialog = true
+                                    }
+                                )
+                            }
+                            if (onUpdateAuthorWeight != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (authorFrequencyWeightPercent < 100)
+                                                "この作者の出現頻度を調整 (${authorFrequencyWeightPercent}%)"
+                                            else "この作者の出現頻度を減らす"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, tint = PixivBlue) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showWeightSheet = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("作品IDをコピー (${illust.id})") },
                                 leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
@@ -279,6 +352,16 @@ fun IllustDetailScreen(
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("illust_id", illust.id.toString()))
                                     onNotify("作品ID「${illust.id}」をコピーしました")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("作品URLをコピー") },
+                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("illust_url", "https://www.pixiv.net/artworks/${illust.id}"))
+                                    onNotify("作品URLをコピーしました")
                                 }
                             )
                             DropdownMenuItem(
@@ -301,57 +384,67 @@ fun IllustDetailScreen(
                 }
             }
 
-            // Artwork Pager (Tap image to open immersive Pixiv-style Full Screen Viewer!)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(illust.aspectRatio.coerceIn(0.6f, 1.8f))
-                    .background(Color.Black)
-                    .clickable { showFullScreen = true }
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
-                        when (imageQuality) {
-                            com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
-                            com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
-                            com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
-                        }
-                    } else {
-                        when (imageQuality) {
-                            com.example.data.model.ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.largeUrl }
-                            com.example.data.model.ImageQuality.ORIGINAL -> illust.originalUrl.ifEmpty { illust.largeUrl }
-                            com.example.data.model.ImageQuality.LARGE -> illust.largeUrl
-                        }
-                    }
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(pageUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = illust.title,
-                        contentScale = ContentScale.Fit,
+            // Artwork Pager or live Ugoira Player
+            if (illust.type == "ugoira" && ugoiraRepository != null) {
+                UgoiraPlayer(
+                    illust = illust,
+                    ugoiraRepository = ugoiraRepository,
+                    onMessage = { msg, _ -> onNotify(msg) },
+                    showFullscreenButton = true,
+                    onOpenFullscreen = { showFullScreen = true }
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(illust.aspectRatio.coerceIn(0.6f, 1.8f))
+                        .background(Color.Black)
+                        .clickable { showFullScreen = true }
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
                         modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                if (totalPages > 1) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = "${pagerState.currentPage + 1} / $totalPages",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) { page ->
+                        val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
+                            when (imageQuality) {
+                                com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
+                                com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+                                com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
+                            }
+                        } else {
+                            when (imageQuality) {
+                                com.example.data.model.ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.largeUrl }
+                                com.example.data.model.ImageQuality.ORIGINAL -> illust.originalUrl.ifEmpty { illust.largeUrl }
+                                com.example.data.model.ImageQuality.LARGE -> illust.largeUrl
+                            }
+                        }
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(pageUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = illust.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
+                    }
+
+                    if (totalPages > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / $totalPages",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }

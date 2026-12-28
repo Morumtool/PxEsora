@@ -4,12 +4,16 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.data.backup.BackupManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferencesManager
 import com.example.data.local.LocalBookmarkEntity
+import com.example.data.local.MutedIllustEntity
 import com.example.data.local.MutedTagEntity
 import com.example.data.local.MutedUserEntity
 import com.example.data.local.SearchHistoryEntity
+import com.example.data.local.UserFrequencyWeightEntity
 import com.example.data.local.ViewingHistoryEntity
 import com.example.data.model.AccountProfileStats
 import com.example.data.model.AppSettings
@@ -19,6 +23,7 @@ import com.example.data.model.BookmarkTagItem
 import com.example.data.model.BookmarkToastMode
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
+import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PixivUser
 import com.example.data.model.RankingMode
 import com.example.data.model.SearchMode
@@ -32,8 +37,14 @@ import com.example.data.network.MockIllustData
 import com.example.data.network.PixivAuthManager
 import com.example.data.network.PkceUtil
 import com.example.data.repository.PixivRepository
+import com.example.data.ugoira.UgoiraRepository
+import com.example.data.update.GitHubUpdateChecker
+import com.example.data.update.UpdateCheckResult
+import com.example.data.update.UpdateInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,7 +79,9 @@ enum class BookmarkTabMode(val label: String, val restrict: String) {
 data class UiMessage(
     val text: String,
     val isError: Boolean = false,
-    val replacePrevious: Boolean = true
+    val replacePrevious: Boolean = true,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,6 +90,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val preferencesManager = AppPreferencesManager(application)
     private val database = AppDatabase.getInstance(application)
     val repository = PixivRepository(application, authManager, database)
+    val ugoiraRepository = UgoiraRepository(application) { authManager.accessToken.value }
+
+    // Deterministic sampling seed bumped on refresh so weighted feeds stay stable during scroll
+    private var frequencySeed: Long = System.currentTimeMillis()
 
     // Current navigation tab
     private val _currentTab = MutableStateFlow(AppTab.HOME)
@@ -86,8 +103,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeFeedMode = MutableStateFlow(HomeFeedMode.RECOMMENDED)
     val homeFeedMode: StateFlow<HomeFeedMode> = _homeFeedMode.asStateFlow()
 
-    // Current logged-in Pixiv user
+    // Current logged-in Pixiv user & session readiness
     val currentUser: StateFlow<PixivUser?> = authManager.currentUser
+    val isSessionLoaded: StateFlow<Boolean> = authManager.isSessionLoaded
+
+    // GitHub Releases non-intrusive update check state
+    private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
+    val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _lastUpdateStatus = MutableStateFlow<String?>(null)
+    val lastUpdateStatus: StateFlow<String?> = _lastUpdateStatus.asStateFlow()
 
     // Ranking Mode
     private val _rankingMode = MutableStateFlow(RankingMode.DAY)
@@ -217,8 +245,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedAuthor = MutableStateFlow<Author?>(null)
     val selectedAuthor: StateFlow<Author?> = _selectedAuthor.asStateFlow()
 
+    private val _authorRawIllusts = MutableStateFlow<List<Illust>>(emptyList())
     private val _authorIllusts = MutableStateFlow<List<Illust>>(emptyList())
     val authorIllusts: StateFlow<List<Illust>> = _authorIllusts.asStateFlow()
+
+    private val _authorSearchQuery = MutableStateFlow("")
+    val authorSearchQuery: StateFlow<String> = _authorSearchQuery.asStateFlow()
+
+    private val _authorSearchTarget = MutableStateFlow(SearchTarget.PARTIAL_TAGS)
+    val authorSearchTarget: StateFlow<SearchTarget> = _authorSearchTarget.asStateFlow()
+
+    private val _authorFilterOptions = MutableStateFlow(FilterOptions(sortOrder = SortOrder.NEWEST))
+    val authorFilterOptions: StateFlow<FilterOptions> = _authorFilterOptions.asStateFlow()
+
+    private val _authorTagSuggestions = MutableStateFlow<List<TagSuggestion>>(emptyList())
+    val authorTagSuggestions: StateFlow<List<TagSuggestion>> = _authorTagSuggestions.asStateFlow()
+
+    private val _authorTopTags = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
+    val authorTopTags: StateFlow<List<Pair<String, Int>>> = _authorTopTags.asStateFlow()
+
+    private val _authorHasMore = MutableStateFlow(false)
+    val authorHasMore: StateFlow<Boolean> = _authorHasMore.asStateFlow()
+
+    private val _isLoadingMoreAuthor = MutableStateFlow(false)
+    val isLoadingMoreAuthor: StateFlow<Boolean> = _isLoadingMoreAuthor.asStateFlow()
+
+    private val _authorLoadedCount = MutableStateFlow(0)
+    val authorLoadedCount: StateFlow<Int> = _authorLoadedCount.asStateFlow()
+
+    private var authorIllustNextUrl: String? = null
+    private var authorMangaNextUrl: String? = null
+    private var authorAutocompleteJob: Job? = null
 
     private val _isLoadingAuthor = MutableStateFlow(false)
     val isLoadingAuthor: StateFlow<Boolean> = _isLoadingAuthor.asStateFlow()
@@ -247,6 +304,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val mutedTags: StateFlow<List<MutedTagEntity>> = repository.mutedTags
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val mutedIllusts: StateFlow<List<MutedIllustEntity>> = repository.mutedIllusts
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val userFrequencyWeights: StateFlow<List<UserFrequencyWeightEntity>> = repository.userFrequencyWeights
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val userFrequencyWeightMap: StateFlow<Map<Long, Int>> = repository.userFrequencyWeightMap
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+
+    val mutedIllustIds: StateFlow<Set<Long>> = repository.mutedIllustIds
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
 
     val viewingHistory: StateFlow<List<ViewingHistoryEntity>> = repository.viewingHistory
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -286,6 +355,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 StartTabOption.BOOKMARKS -> _currentTab.value = AppTab.BOOKMARKS
             }
             _settingsLoaded.value = true
+
+            // Quiet, non-intrusive auto-update check only if enabled & interval elapsed
+            if (savedSettings.autoUpdateCheckEnabled && savedSettings.updateCheckIntervalHours > 0) {
+                val intervalMs = savedSettings.updateCheckIntervalHours.toLong() * 60L * 60L * 1000L
+                val elapsed = System.currentTimeMillis() - savedSettings.lastUpdateCheckAt
+                if (elapsed >= intervalMs && GitHubUpdateChecker.normalizeRepoPath(savedSettings.githubRepo).isNotEmpty()) {
+                    checkForUpdates(manual = false)
+                }
+            }
         }
 
         // 2. React to BOTH settings load completion AND auth session load/login/logout
@@ -299,11 +377,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 3. Re-filter when muted users/tags change (skip initial emission)
+        // 3. Re-filter when muted users/tags/illusts or frequency weights change (skip initial emission)
         viewModelScope.launch {
-            combine(repository.mutedUserIds, repository.mutedTagNames) { u, t -> u to t }
+            combine(
+                repository.mutedUserIds,
+                repository.mutedTagNames,
+                repository.mutedIllustIds,
+                repository.userFrequencyWeightMap
+            ) { u, t, i, w -> listOf(u, t, i, w) }
                 .drop(1)
                 .collect {
+                    recomputeAuthorFilteredList()
                     refreshAllTabs()
                 }
         }
@@ -327,6 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshAllTabs() {
+        frequencySeed = System.currentTimeMillis()
         loadHome()
         loadRankings()
         loadTrendingTags()
@@ -454,6 +539,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- GitHub Releases Update Check (Non-intrusive) ---
+    fun checkForUpdates(manual: Boolean = false) {
+        if (_isCheckingUpdate.value) return
+        val settings = _appSettings.value
+        val normalizedRepo = GitHubUpdateChecker.normalizeRepoPath(settings.githubRepo)
+        if (normalizedRepo.isEmpty()) {
+            _lastUpdateStatus.value = "GitHubリポジトリが未設定です"
+            if (manual) emitMessage("GitHubリポジトリ（owner/repo）を設定してください", isError = true)
+            return
+        }
+
+        viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            try {
+                val result = GitHubUpdateChecker.checkLatestRelease(
+                    rawRepoPath = normalizedRepo,
+                    currentVersionName = BuildConfig.VERSION_NAME
+                )
+                val now = System.currentTimeMillis()
+                val updatedSettings = _appSettings.value.copy(lastUpdateCheckAt = now)
+                _appSettings.value = updatedSettings
+                preferencesManager.saveAppSettings(updatedSettings)
+
+                when (result) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        val info = result.info
+                        val isSkipped = !manual && info.tagName == updatedSettings.dismissedVersionTag
+                        _lastUpdateStatus.value = "新バージョン ${info.tagName} があります"
+                        if (!isSkipped) {
+                            _availableUpdate.value = info
+                            if (manual) {
+                                emitMessage("新バージョン ${info.tagName} が見つかりました")
+                            }
+                        } else if (manual) {
+                            _availableUpdate.value = info
+                            emitMessage("新バージョン ${info.tagName} が見つかりました")
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        _availableUpdate.value = null
+                        _lastUpdateStatus.value = "最新バージョンです (v${BuildConfig.VERSION_NAME})"
+                        if (manual) emitMessage("最新バージョン (v${BuildConfig.VERSION_NAME}) を使用中です")
+                    }
+                    is UpdateCheckResult.NotConfigured -> {
+                        _lastUpdateStatus.value = "GitHubリポジトリが未設定です"
+                        if (manual) emitMessage("GitHubリポジトリを設定してください", isError = true)
+                    }
+                    is UpdateCheckResult.NotFound -> {
+                        _lastUpdateStatus.value = "公開リリースが見つかりませんでした"
+                        if (manual) emitMessage("GitHubに公開リリースが見つかりませんでした")
+                    }
+                    is UpdateCheckResult.Error -> {
+                        _lastUpdateStatus.value = result.message
+                        if (manual) emitMessage(result.message, isError = true)
+                    }
+                }
+            } finally {
+                _isCheckingUpdate.value = false
+            }
+        }
+    }
+
+    fun dismissUpdateForSession() {
+        _availableUpdate.value = null
+    }
+
+    fun skipUpdateVersion(tagName: String) {
+        _availableUpdate.value = null
+        updateAppSettings(_appSettings.value.copy(dismissedVersionTag = tagName))
+        emitMessage("$tagName の通知をスキップしました")
+    }
+
+    // --- Backup & Restore (JSON via zero-permission SAF) ---
+    fun exportBackup(targetUri: Uri) {
+        viewModelScope.launch {
+            val result = BackupManager.exportBackupJson(
+                context = getApplication(),
+                targetUri = targetUri,
+                filterOptions = _filterOptions.value,
+                appSettings = _appSettings.value,
+                database = database
+            )
+            result.onSuccess { summary ->
+                emitMessage(
+                    "バックアップを保存しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}件）"
+                )
+            }.onFailure { e ->
+                emitMessage("バックアップ失敗: ${e.message}", isError = true)
+            }
+        }
+    }
+
+    fun importBackup(sourceUri: Uri) {
+        viewModelScope.launch {
+            val result = BackupManager.importBackupJson(
+                context = getApplication(),
+                sourceUri = sourceUri,
+                database = database,
+                preferencesManager = preferencesManager,
+                currentFilter = _filterOptions.value,
+                currentSettings = _appSettings.value
+            )
+            result.onSuccess { summary ->
+                _filterOptions.value = summary.filterOptions
+                _appSettings.value = summary.appSettings
+                repository.rateLimitProtectionEnabled = summary.appSettings.bookmarkRateLimitProtection
+                repository.saveFilenameFormat = summary.appSettings.saveFilenameFormat
+                emitMessage(
+                    "復元しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}/頻度${summary.frequencyWeightsCount}件）"
+                )
+                refreshAllTabs()
+            }.onFailure { e ->
+                emitMessage("復元失敗: ${e.message}", isError = true)
+            }
+        }
+    }
+
+    fun clearUgoiraCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ugoiraRepository.clearCache()
+            }
+            emitMessage("うごイラキャッシュを削除しました")
+        }
+    }
+
     fun resetAllSettings() {
         viewModelScope.launch {
             preferencesManager.resetAll()
@@ -544,13 +755,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadHome() {
+        frequencySeed = System.currentTimeMillis()
         viewModelScope.launch {
             _isLoadingHome.value = true
             try {
                 val result = when (_homeFeedMode.value) {
-                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(_filterOptions.value)
-                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(_filterOptions.value)
-                    HomeFeedMode.MANGA -> repository.getMangaRecommended(_filterOptions.value)
+                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(_filterOptions.value, frequencySeed = frequencySeed)
+                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(_filterOptions.value, frequencySeed = frequencySeed)
+                    HomeFeedMode.MANGA -> repository.getMangaRecommended(_filterOptions.value, frequencySeed = frequencySeed)
                 }
                 cacheIllusts(result.illusts)
                 homeNextUrl = result.nextUrl
@@ -570,9 +782,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoadingMoreHome = true
             try {
                 val result = when (_homeFeedMode.value) {
-                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(_filterOptions.value, nextUrl = next)
-                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(_filterOptions.value, nextUrl = next)
-                    HomeFeedMode.MANGA -> repository.getMangaRecommended(_filterOptions.value, nextUrl = next)
+                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(_filterOptions.value, nextUrl = next, frequencySeed = frequencySeed)
+                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(_filterOptions.value, nextUrl = next, frequencySeed = frequencySeed)
+                    HomeFeedMode.MANGA -> repository.getMangaRecommended(_filterOptions.value, nextUrl = next, frequencySeed = frequencySeed)
                 }
                 cacheIllusts(result.illusts)
                 homeNextUrl = result.nextUrl
@@ -585,10 +797,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadRankings() {
+        frequencySeed = System.currentTimeMillis()
         viewModelScope.launch {
             _isLoadingRanking.value = true
             try {
-                val result = repository.getRankings(_rankingMode.value, _filterOptions.value)
+                val result = repository.getRankings(_rankingMode.value, _filterOptions.value, frequencySeed = frequencySeed)
                 cacheIllusts(result.illusts)
                 rankingNextUrl = result.nextUrl
                 _rankingIsDemo.value = result.isDemo
@@ -607,7 +820,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isLoadingMoreRanking = true
             try {
-                val result = repository.getRankings(_rankingMode.value, _filterOptions.value, nextUrl = next)
+                val result = repository.getRankings(_rankingMode.value, _filterOptions.value, nextUrl = next, frequencySeed = frequencySeed)
                 cacheIllusts(result.illusts)
                 rankingNextUrl = result.nextUrl
                 val existingIds = _rankingIllusts.value.map { it.id }.toSet()
@@ -682,7 +895,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     searchTarget = effectiveTarget,
                     mangaOnly = isManga,
                     titlePriority = isTitle,
-                    pageBatchLimit = pageLimit
+                    pageBatchLimit = pageLimit,
+                    frequencySeed = frequencySeed
                 ) { current, total ->
                     _deepSearchProgress.value = "作品を集計中: $current / $total 件取得"
                 }
@@ -731,7 +945,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     searchTarget = effectiveTarget,
                     mangaOnly = isManga,
                     titlePriority = isTitle,
-                    nextUrl = next
+                    nextUrl = next,
+                    frequencySeed = frequencySeed
                 )
                 cacheIllusts(result.illusts)
                 searchNextUrl = result.nextUrl
@@ -969,21 +1184,278 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAuthorDetail(author: Author) {
         _selectedAuthor.value = author
+        _authorSearchQuery.value = ""
+        _authorTagSuggestions.value = emptyList()
+        _authorSearchTarget.value = SearchTarget.PARTIAL_TAGS
+        _authorFilterOptions.value = _filterOptions.value.copy(
+            illustType = IllustTypeFilter.ALL,
+            sortOrder = SortOrder.NEWEST,
+            minBookmarks = 0,
+            minViews = 0,
+            negativeTags = emptySet()
+        )
+        _authorRawIllusts.value = emptyList()
+        _authorIllusts.value = emptyList()
+        _authorTopTags.value = emptyList()
+        _authorLoadedCount.value = 0
+        authorIllustNextUrl = null
+        authorMangaNextUrl = null
+        _authorHasMore.value = false
         _isLoadingAuthor.value = true
+
         viewModelScope.launch {
             try {
-                val works = repository.getUserIllusts(author.id, _filterOptions.value)
-                cacheIllusts(works)
-                _authorIllusts.value = works
+                // Fetch page 1 of illusts (includes ugoira) and manga in sequence for fast portfolio search
+                val illustPage = repository.getUserIllustsPaged(author.id, type = "illust", nextUrl = null)
+                val mangaPage = repository.getUserIllustsPaged(author.id, type = "manga", nextUrl = null)
+                val merged = (illustPage.illusts + mangaPage.illusts).distinctBy { it.id }
+                cacheIllusts(merged)
+                authorIllustNextUrl = illustPage.nextUrl
+                authorMangaNextUrl = mangaPage.nextUrl
+                _authorHasMore.value = !authorIllustNextUrl.isNullOrEmpty() || !authorMangaNextUrl.isNullOrEmpty()
+                _authorRawIllusts.value = merged
+                _authorLoadedCount.value = merged.size
+                rebuildAuthorTopTags(merged)
+                recomputeAuthorFilteredList()
             } finally {
                 _isLoadingAuthor.value = false
             }
         }
     }
 
+    fun loadMoreAuthorIllusts() {
+        if (_isLoadingMoreAuthor.value || _isLoadingAuthor.value) return
+        val illustNext = authorIllustNextUrl
+        val mangaNext = authorMangaNextUrl
+        val author = _selectedAuthor.value ?: return
+        if (illustNext.isNullOrEmpty() && mangaNext.isNullOrEmpty()) return
+
+        viewModelScope.launch {
+            _isLoadingMoreAuthor.value = true
+            try {
+                val added = mutableListOf<Illust>()
+                if (!illustNext.isNullOrEmpty()) {
+                    val page = repository.getUserIllustsPaged(author.id, type = "illust", nextUrl = illustNext)
+                    authorIllustNextUrl = page.nextUrl
+                    added.addAll(page.illusts)
+                }
+                if (!mangaNext.isNullOrEmpty()) {
+                    val page = repository.getUserIllustsPaged(author.id, type = "manga", nextUrl = mangaNext)
+                    authorMangaNextUrl = page.nextUrl
+                    added.addAll(page.illusts)
+                }
+                cacheIllusts(added)
+                val merged = (_authorRawIllusts.value + added).distinctBy { it.id }
+                _authorRawIllusts.value = merged
+                _authorLoadedCount.value = merged.size
+                _authorHasMore.value = !authorIllustNextUrl.isNullOrEmpty() || !authorMangaNextUrl.isNullOrEmpty()
+                rebuildAuthorTopTags(merged)
+                recomputeAuthorFilteredList()
+            } finally {
+                _isLoadingMoreAuthor.value = false
+            }
+        }
+    }
+
+    /**
+     * Loads additional pages until a limit is reached so deep tag search covers older works.
+     */
+    fun deepLoadAuthorIllusts(maxExtraRounds: Int = 3) {
+        if (_isLoadingMoreAuthor.value || _isLoadingAuthor.value) return
+        val author = _selectedAuthor.value ?: return
+        if (authorIllustNextUrl.isNullOrEmpty() && authorMangaNextUrl.isNullOrEmpty()) return
+
+        viewModelScope.launch {
+            _isLoadingMoreAuthor.value = true
+            try {
+                var rounds = 0
+                val current = _authorRawIllusts.value.toMutableList()
+                val seen = current.map { it.id }.toMutableSet()
+                while (rounds < maxExtraRounds && (!authorIllustNextUrl.isNullOrEmpty() || !authorMangaNextUrl.isNullOrEmpty())) {
+                    val nextIllust = authorIllustNextUrl
+                    val nextManga = authorMangaNextUrl
+                    if (!nextIllust.isNullOrEmpty()) {
+                        val page = repository.getUserIllustsPaged(author.id, "illust", nextIllust)
+                        authorIllustNextUrl = page.nextUrl
+                        page.illusts.forEach { if (seen.add(it.id)) current.add(it) }
+                    }
+                    if (!nextManga.isNullOrEmpty()) {
+                        val page = repository.getUserIllustsPaged(author.id, "manga", nextManga)
+                        authorMangaNextUrl = page.nextUrl
+                        page.illusts.forEach { if (seen.add(it.id)) current.add(it) }
+                    }
+                    rounds++
+                    cacheIllusts(current)
+                    _authorRawIllusts.value = current.toList()
+                    _authorLoadedCount.value = current.size
+                    _authorHasMore.value = !authorIllustNextUrl.isNullOrEmpty() || !authorMangaNextUrl.isNullOrEmpty()
+                    rebuildAuthorTopTags(current)
+                    recomputeAuthorFilteredList()
+                }
+                emitMessage("さらに読み込みました（合計 ${_authorLoadedCount.value} 作品）")
+            } finally {
+                _isLoadingMoreAuthor.value = false
+            }
+        }
+    }
+
+    fun setAuthorSearchQuery(query: String) {
+        _authorSearchQuery.value = query
+        recomputeAuthorFilteredList()
+
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _authorTagSuggestions.value = emptyList()
+            authorAutocompleteJob?.cancel()
+            return
+        }
+
+        val lastToken = trimmed.substringAfterLast(' ').substringAfterLast('　')
+        if (lastToken.isEmpty() || lastToken.all { it.isDigit() } || lastToken.contains("pixiv.net/")) {
+            _authorTagSuggestions.value = emptyList()
+            return
+        }
+
+        // Immediate suggestions from this creator's own tags
+        val localMatches = _authorTopTags.value
+            .filter { it.first.contains(lastToken, ignoreCase = true) }
+            .take(8)
+            .map { (name, count) -> TagSuggestion(name = name, translatedName = "${count}作品") }
+        _authorTagSuggestions.value = localMatches
+
+        // Merge with Pixiv autocomplete for extra discoverability
+        authorAutocompleteJob?.cancel()
+        authorAutocompleteJob = viewModelScope.launch {
+            delay(250L)
+            val remote = repository.getTagSuggestions(lastToken)
+            val existingNames = localMatches.map { it.name.lowercase() }.toSet()
+            val merged = (localMatches + remote.filterNot { existingNames.contains(it.name.lowercase()) }).take(12)
+            _authorTagSuggestions.value = merged
+        }
+    }
+
+    fun applyAuthorTagSuggestion(tagName: String) {
+        val current = _authorSearchQuery.value
+        val replaced = when {
+            current.contains(' ') -> current.substringBeforeLast(' ') + " " + tagName
+            current.contains('　') -> current.substringBeforeLast('　') + " " + tagName
+            else -> tagName
+        }
+        _authorSearchQuery.value = replaced
+        _authorTagSuggestions.value = emptyList()
+        recomputeAuthorFilteredList()
+    }
+
+    fun executeAuthorSearch(query: String = _authorSearchQuery.value) {
+        val trimmed = query.trim()
+        _authorTagSuggestions.value = emptyList()
+        val extractedIllustId = Regex("""(?:artworks/|illust_id=)(\d+)""").find(trimmed)?.groupValues?.get(1)?.toLongOrNull()
+        val extractedUserId = Regex("""users/(\d+)""").find(trimmed)?.groupValues?.get(1)?.toLongOrNull()
+        if (extractedIllustId != null) {
+            openIllustById(extractedIllustId)
+            return
+        }
+        if (extractedUserId != null) {
+            openAuthorById(extractedUserId)
+            return
+        }
+        if (trimmed.isNotEmpty() && trimmed.all { it.isDigit() } && trimmed.length >= 6) {
+            openIdSmartLookup(trimmed.toLong())
+            return
+        }
+        _authorSearchQuery.value = trimmed
+        recomputeAuthorFilteredList()
+    }
+
+    fun clearAuthorTagSuggestions() {
+        _authorTagSuggestions.value = emptyList()
+    }
+
+    fun setAuthorSearchTarget(target: SearchTarget) {
+        _authorSearchTarget.value = target
+        recomputeAuthorFilteredList()
+    }
+
+    fun updateAuthorFilterOptions(options: FilterOptions) {
+        _authorFilterOptions.value = options
+        recomputeAuthorFilteredList()
+    }
+
+    fun openAuthorRandomIllust() {
+        val pick = _authorIllusts.value.randomOrNull()
+        if (pick != null) {
+            openIllustDetail(pick)
+        } else {
+            emitMessage("該当する作品がありません", true)
+        }
+    }
+
+    private fun rebuildAuthorTopTags(raw: List<Illust>) {
+        val counts = LinkedHashMap<String, Int>()
+        raw.forEach { illust ->
+            illust.tags.forEach { tag ->
+                val name = tag.name.trim()
+                if (name.isNotEmpty()) {
+                    counts[name] = (counts[name] ?: 0) + 1
+                }
+            }
+        }
+        _authorTopTags.value = counts.entries
+            .sortedByDescending { it.value }
+            .take(24)
+            .map { it.key to it.value }
+    }
+
+    private fun recomputeAuthorFilteredList() {
+        val raw = _authorRawIllusts.value
+        val filter = _authorFilterOptions.value
+        val query = _authorSearchQuery.value.trim()
+        val target = _authorSearchTarget.value
+        val mutedWorks = mutedIllustIds.value
+
+        val tokens = if (query.isEmpty()) emptyList() else query.split(Regex("[\\s　]+")).filter { it.isNotBlank() }
+        val queryMatched = if (tokens.isEmpty()) {
+            raw
+        } else {
+            raw.filter { illust ->
+                tokens.all { tok ->
+                    when (target) {
+                        SearchTarget.EXACT_TAGS -> illust.tags.any {
+                            it.name.equals(tok, ignoreCase = true) ||
+                                (it.translatedName?.equals(tok, ignoreCase = true) == true)
+                        }
+                        SearchTarget.TITLE_CAPTION -> illust.title.contains(tok, ignoreCase = true) ||
+                            illust.caption.contains(tok, ignoreCase = true)
+                        SearchTarget.PARTIAL_TAGS -> illust.tags.any {
+                            it.name.contains(tok, ignoreCase = true) ||
+                                (it.translatedName?.contains(tok, ignoreCase = true) == true)
+                        } || illust.title.contains(tok, ignoreCase = true)
+                    }
+                }
+            }
+        }
+
+        // Ignore author mute & frequency reduction inside that creator's own portfolio page
+        _authorIllusts.value = repository.filterAndSort(
+            list = queryMatched,
+            filter = filter,
+            mutedIds = emptySet(),
+            mutedTags = emptySet(),
+            mutedIllustIds = mutedWorks,
+            applyUserFrequency = false
+        )
+    }
+
     fun closeAuthorDetail() {
         _selectedAuthor.value = null
+        _authorRawIllusts.value = emptyList()
         _authorIllusts.value = emptyList()
+        _authorTopTags.value = emptyList()
+        _authorTagSuggestions.value = emptyList()
+        _authorSearchQuery.value = ""
+        authorIllustNextUrl = null
+        authorMangaNextUrl = null
+        _authorHasMore.value = false
     }
 
     // --- Search History ---
@@ -1000,11 +1472,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Mute Actions ---
+    // --- Mute & Appearance Frequency Actions ---
+    fun muteIllust(illust: Illust) {
+        viewModelScope.launch {
+            repository.muteIllust(illust)
+            if (_selectedIllust.value?.id == illust.id) {
+                closeIllustDetail()
+            }
+            _homeIllusts.value = _homeIllusts.value.filterNot { it.id == illust.id }
+            _rankingIllusts.value = _rankingIllusts.value.filterNot { it.id == illust.id }
+            _searchIllusts.value = _searchIllusts.value.filterNot { it.id == illust.id }
+            _relatedIllusts.value = _relatedIllusts.value.filterNot { it.id == illust.id }
+            recomputeAuthorFilteredList()
+            emitMessage(
+                text = "作品「${illust.title}」を非表示にしました",
+                actionLabel = "元に戻す",
+                onAction = { unmuteIllust(illust.id) }
+            )
+        }
+    }
+
+    fun unmuteIllust(illustId: Long) {
+        viewModelScope.launch {
+            repository.unmuteIllust(illustId)
+            emitMessage("作品の非表示を解除しました")
+            recomputeAuthorFilteredList()
+            refreshAllTabs()
+        }
+    }
+
+    fun clearAllMutedIllusts() {
+        viewModelScope.launch {
+            repository.clearAllMutedIllusts()
+            emitMessage("非表示作品をすべて解除しました")
+            recomputeAuthorFilteredList()
+            refreshAllTabs()
+        }
+    }
+
+    fun setUserFrequencyWeight(author: Author, weightPercent: Int) {
+        val clamped = weightPercent.coerceIn(10, 100)
+        val previous = userFrequencyWeightMap.value[author.id] ?: 100
+        viewModelScope.launch {
+            repository.setUserFrequencyWeight(author, clamped)
+            val label = if (clamped >= 100) {
+                "「${author.name}」の出現頻度を通常 (100%) に戻しました"
+            } else {
+                "「${author.name}」の出現頻度を ${clamped}% に下げました"
+            }
+            emitMessage(
+                text = label,
+                actionLabel = "元に戻す",
+                onAction = {
+                    viewModelScope.launch {
+                        repository.setUserFrequencyWeight(author, previous)
+                        refreshAllTabs()
+                    }
+                }
+            )
+            refreshAllTabs()
+        }
+    }
+
+    fun removeUserFrequencyWeight(userId: Long) {
+        viewModelScope.launch {
+            repository.removeUserFrequencyWeight(userId)
+            emitMessage("出現頻度の調整を解除しました (100%)")
+            refreshAllTabs()
+        }
+    }
+
+    fun clearAllUserFrequencyWeights() {
+        viewModelScope.launch {
+            repository.clearAllUserFrequencyWeights()
+            emitMessage("出現頻度設定をすべてリセットしました")
+            refreshAllTabs()
+        }
+    }
+
     fun muteUser(author: Author) {
         viewModelScope.launch {
             repository.muteUser(author)
-            emitMessage("「${author.name}」を非表示にしました（無制限）")
+            emitMessage(
+                text = "「${author.name}」を非表示にしました（無制限）",
+                actionLabel = "元に戻す",
+                onAction = { unmuteUser(author.id) }
+            )
             if (_selectedIllust.value?.author?.id == author.id) {
                 closeIllustDetail()
             }
@@ -1026,7 +1579,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun muteTag(tagName: String) {
         viewModelScope.launch {
             repository.muteTag(tagName)
-            emitMessage("タグ「$tagName」を非表示にしました")
+            emitMessage(
+                text = "タグ「$tagName」を非表示にしました",
+                actionLabel = "元に戻す",
+                onAction = { unmuteTag(tagName) }
+            )
             refreshAllTabs()
         }
     }
@@ -1042,7 +1599,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllMutes() {
         viewModelScope.launch {
             repository.clearAllMutes()
-            emitMessage("非表示リストをすべてクリアしました")
+            emitMessage("非表示リスト・頻度設定をすべてクリアしました")
+            recomputeAuthorFilteredList()
             refreshAllTabs()
         }
     }
@@ -1094,6 +1652,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _rankingIllusts.value = _rankingIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _searchIllusts.value = _searchIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _authorIllusts.value = _authorIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
+        _authorRawIllusts.value = _authorRawIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _cloudBookmarks.value = if (bookmarked) {
             _cloudBookmarks.value.map { if (it.id == id) it.copy(isBookmarked = true) else it }
         } else {
@@ -1215,17 +1774,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun emitMessage(text: String, isError: Boolean = false, replacePrevious: Boolean = true) {
-        _messages.tryEmit(UiMessage(text, isError, replacePrevious))
+    private fun emitMessage(
+        text: String,
+        isError: Boolean = false,
+        replacePrevious: Boolean = true,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null
+    ) {
+        _messages.tryEmit(UiMessage(text, isError, replacePrevious, actionLabel, onAction))
     }
 
     fun showMessage(text: String, isError: Boolean = false) {
         emitMessage(text, isError, replacePrevious = true)
-    }
-
-    fun setGuestMode() {
-        authManager.setGuestMode()
-        emitMessage("ゲストモードに切り替えました")
     }
 
     fun logout() {

@@ -73,3 +73,31 @@ data class SearchHistoryEntity(
     val searchTarget: String = "partial_match_for_tags",
     val searchedAt: Long = System.currentTimeMillis()
 )
+
+/**
+ * Entity for per-artwork muted items
+ */
+@Entity(tableName = "muted_illusts")
+data class MutedIllustEntity(
+    @PrimaryKey
+    val illustId: Long,
+    val title: String,
+    val authorId: Long,
+    val authorName: String,
+    val thumbnailUrl: String = "",
+    val mutedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Entity for probabilistic appearance frequency reduction per author (10..100%)
+ */
+@Entity(tableName = "user_frequency_weights")
+data class UserFrequencyWeightEntity(
+    @PrimaryKey
+    val userId: Long,
+    val userName: String,
+    val userAccount: String = "",
+    val avatarUrl: String = "",
+    val weightPercent: Int = 50,
+    val updatedAt: Long = System.currentTimeMillis()
+)

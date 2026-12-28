@@ -56,7 +56,12 @@ data class AppSettings(
     val autoHideMutedInBookmarks: Boolean = false,
     val gridColumns: Int = 2,
     val preferMangaOriginalOrder: Boolean = false,
-    val confirmBeforeMute: Boolean = true
+    val confirmBeforeMute: Boolean = true,
+    val githubRepo: String = "morumtool/PxEsora",
+    val autoUpdateCheckEnabled: Boolean = true,
+    val updateCheckIntervalHours: Int = 24,
+    val lastUpdateCheckAt: Long = 0L,
+    val dismissedVersionTag: String = ""
 )
 
 data class TrendingTag(

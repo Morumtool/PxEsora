@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,11 +42,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +71,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.Illust
+import com.example.data.ugoira.UgoiraRepository
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivPink
 
@@ -77,7 +83,9 @@ fun FullScreenImageViewer(
     onBookmarkToggle: () -> Unit,
     onDownloadPage: (Int) -> Unit,
     onDownloadAll: () -> Unit,
-    onSetWallpaper: (Int) -> Unit
+    onSetWallpaper: (Int) -> Unit,
+    ugoiraRepository: UgoiraRepository? = null,
+    onMessage: ((String, Boolean) -> Unit)? = null
 ) {
     BackHandler { onClose() }
 
@@ -89,6 +97,17 @@ fun FullScreenImageViewer(
         pageCount = { totalPages }
     )
     var showChrome by remember { mutableStateOf(true) }
+    var isSlideshowPlaying by remember { mutableStateOf(false) }
+    var slideshowSeconds by remember { mutableIntStateOf(4) }
+
+    LaunchedEffect(isSlideshowPlaying, slideshowSeconds, totalPages) {
+        if (!isSlideshowPlaying || totalPages <= 1) return@LaunchedEffect
+        while (true) {
+            delay(slideshowSeconds * 1000L)
+            val next = (pagerState.currentPage + 1) % totalPages
+            pagerState.animateScrollToPage(next)
+        }
+    }
 
     // Immersive system bars toggle
     DisposableEffect(showChrome) {
@@ -114,21 +133,38 @@ fun FullScreenImageViewer(
             .background(Color.Black)
             .testTag("fullscreen_image_viewer")
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
-                illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
-            } else {
-                illust.originalUrl.ifEmpty { illust.largeUrl }
+        if (illust.type == "ugoira" && ugoiraRepository != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                UgoiraPlayer(
+                    illust = illust,
+                    ugoiraRepository = ugoiraRepository,
+                    onMessage = { msg, err -> onMessage?.invoke(msg, err) },
+                    showFullscreenButton = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
+                    illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+                } else {
+                    illust.originalUrl.ifEmpty { illust.largeUrl }
+                }
 
-            FullScreenZoomablePage(
-                imageUrl = pageUrl,
-                contentDescription = "${illust.title} - ${page + 1} / $totalPages",
-                onSingleTap = { showChrome = !showChrome }
-            )
+                FullScreenZoomablePage(
+                    imageUrl = pageUrl,
+                    contentDescription = "${illust.title} - ${page + 1} / $totalPages",
+                    onSingleTap = { showChrome = !showChrome }
+                )
+            }
         }
 
         // Top Bar
@@ -234,6 +270,37 @@ fun FullScreenImageViewer(
                 }
 
                 if (totalPages > 1) {
+                    IconButton(
+                        onClick = { isSlideshowPlaying = !isSlideshowPlaying },
+                        modifier = Modifier.testTag("fullscreen_slideshow_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSlideshowPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isSlideshowPlaying) "スライドショー停止" else "スライドショー再生",
+                            tint = if (isSlideshowPlaying) PixivBlue else Color.White
+                        )
+                    }
+                    if (isSlideshowPlaying) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.2f),
+                            onClick = {
+                                slideshowSeconds = when (slideshowSeconds) {
+                                    3 -> 5
+                                    5 -> 8
+                                    else -> 3
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "${slideshowSeconds}s",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     IconButton(onClick = onDownloadAll) {
                         Icon(
                             imageVector = Icons.Default.LibraryAddCheck,

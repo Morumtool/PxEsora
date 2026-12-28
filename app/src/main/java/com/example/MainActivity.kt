@@ -4,8 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -40,13 +43,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,9 +62,13 @@ import androidx.lifecycle.lifecycleScope
 import coil.Coil
 import coil.ImageLoader
 import coil.annotation.ExperimentalCoilApi
+import com.example.data.backup.BackupManager
+import com.example.data.model.Author
 import com.example.data.model.FilterOptions
+import com.example.data.update.UpdateInfo
 import com.example.ui.components.FilterBottomSheet
 import com.example.ui.components.FollowingDialog
+import com.example.ui.components.FrequencyWeightSheet
 import com.example.ui.components.HistoryDialog
 import com.example.ui.components.IllustDetailScreen
 import com.example.ui.components.MuteManagerDialog
@@ -67,6 +77,7 @@ import com.example.ui.components.PixivOAuthWebViewDialog
 import com.example.ui.screens.AuthorDetailScreen
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LoginGateScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RankingScreen
 import com.example.ui.screens.SearchScreen
@@ -74,7 +85,11 @@ import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PxViewTheme
 import com.example.ui.viewmodel.AppTab
 import com.example.ui.viewmodel.MainViewModel
+import com.example.util.ApkExporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -101,6 +116,10 @@ class MainActivity : ComponentActivity() {
                 val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
                 val homeFeedMode by viewModel.homeFeedMode.collectAsStateWithLifecycle()
                 val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+                val isSessionLoaded by viewModel.isSessionLoaded.collectAsStateWithLifecycle()
+                val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+                val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+                val lastUpdateStatus by viewModel.lastUpdateStatus.collectAsStateWithLifecycle()
                 val rankingMode by viewModel.rankingMode.collectAsStateWithLifecycle()
                 val rankingIsDemo by viewModel.rankingIsDemo.collectAsStateWithLifecycle()
                 val bookmarkMode by viewModel.bookmarkMode.collectAsStateWithLifecycle()
@@ -137,6 +156,14 @@ class MainActivity : ComponentActivity() {
                 val relatedIllusts by viewModel.relatedIllusts.collectAsStateWithLifecycle()
                 val selectedAuthor by viewModel.selectedAuthor.collectAsStateWithLifecycle()
                 val authorIllusts by viewModel.authorIllusts.collectAsStateWithLifecycle()
+                val authorLoadedCount by viewModel.authorLoadedCount.collectAsStateWithLifecycle()
+                val authorHasMore by viewModel.authorHasMore.collectAsStateWithLifecycle()
+                val isLoadingMoreAuthor by viewModel.isLoadingMoreAuthor.collectAsStateWithLifecycle()
+                val authorSearchQuery by viewModel.authorSearchQuery.collectAsStateWithLifecycle()
+                val authorSearchTarget by viewModel.authorSearchTarget.collectAsStateWithLifecycle()
+                val authorFilterOptions by viewModel.authorFilterOptions.collectAsStateWithLifecycle()
+                val authorTagSuggestions by viewModel.authorTagSuggestions.collectAsStateWithLifecycle()
+                val authorTopTags by viewModel.authorTopTags.collectAsStateWithLifecycle()
                 val isLoadingAuthor by viewModel.isLoadingAuthor.collectAsStateWithLifecycle()
 
                 val isLoadingHome by viewModel.isLoadingHome.collectAsStateWithLifecycle()
@@ -145,6 +172,9 @@ class MainActivity : ComponentActivity() {
 
                 val mutedUsers by viewModel.mutedUsers.collectAsStateWithLifecycle()
                 val mutedTags by viewModel.mutedTags.collectAsStateWithLifecycle()
+                val mutedIllusts by viewModel.mutedIllusts.collectAsStateWithLifecycle()
+                val userFrequencyWeights by viewModel.userFrequencyWeights.collectAsStateWithLifecycle()
+                val userFrequencyWeightMap by viewModel.userFrequencyWeightMap.collectAsStateWithLifecycle()
                 val viewingHistory by viewModel.viewingHistory.collectAsStateWithLifecycle()
                 val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
                 val localBookmarks by viewModel.localBookmarks.collectAsStateWithLifecycle()
@@ -156,26 +186,113 @@ class MainActivity : ComponentActivity() {
                 var showOAuthWebDialog by remember { mutableStateOf(false) }
                 var showHistoryDialog by remember { mutableStateOf(false) }
                 var showFollowingDialog by remember { mutableStateOf(false) }
+                var frequencySheetAuthor by remember { mutableStateOf<Author?>(null) }
+                var ugoiraCacheSizeBytes by remember { mutableLongStateOf(0L) }
                 val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-                val isLoggedIn = currentUser != null && currentUser?.isGuest == false
+                val exportApkMimeType = remember { ApkExporter.defaultExportMimeType(this@MainActivity) }
+                val exportApkLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument(exportApkMimeType)
+                ) { targetUri ->
+                    if (targetUri != null) {
+                        lifecycleScope.launch {
+                            viewModel.showMessage("パッケージを書き出し中...")
+                            ApkExporter.exportApkToUri(this@MainActivity, targetUri)
+                                .onSuccess { result ->
+                                    val mb = String.format(Locale.US, "%.1f", result.bytesWritten / (1024.0 * 1024.0))
+                                    val msg = if (result.isSplitBundle) {
+                                        "Split APK一式 (.apks / ${result.apkCount}ファイル・${mb} MB) を保存しました"
+                                    } else {
+                                        "APKを保存しました (${mb} MB)"
+                                    }
+                                    viewModel.showMessage(msg)
+                                }
+                                .onFailure { e ->
+                                    viewModel.showMessage("書き出し失敗: ${e.message}", isError = true)
+                                }
+                        }
+                    }
+                }
+
+                val exportBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { targetUri ->
+                    if (targetUri != null) {
+                        viewModel.exportBackup(targetUri)
+                    }
+                }
+
+                val importBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { sourceUri ->
+                    if (sourceUri != null) {
+                        viewModel.importBackup(sourceUri)
+                    }
+                }
+
+                LaunchedEffect(currentTab) {
+                    if (currentTab == AppTab.PROFILE) {
+                        ugoiraCacheSizeBytes = withContext(Dispatchers.IO) {
+                            viewModel.ugoiraRepository.getCacheSizeBytes()
+                        }
+                    }
+                }
+
+                val isLoggedIn = currentUser != null
                 val mutedUserIdSet = remember(mutedUsers) { mutedUsers.map { it.userId }.toSet() }
 
-                // Latest-wins Snackbar listener — dismisses previous toast immediately so toasts NEVER pile up!
+                // Latest-wins Snackbar listener with Undo action support
                 LaunchedEffect(Unit) {
                     viewModel.messages.collect { message ->
                         if (message.replacePrevious) {
                             snackbarHostState.currentSnackbarData?.dismiss()
                         }
-                        snackbarHostState.showSnackbar(
+                        val label = message.actionLabel ?: if (message.isError) "閉じる" else null
+                        val duration = when {
+                            message.actionLabel != null -> SnackbarDuration.Long
+                            message.isError -> SnackbarDuration.Long
+                            else -> SnackbarDuration.Short
+                        }
+                        val result = snackbarHostState.showSnackbar(
                             message = message.text,
-                            actionLabel = if (message.isError) "閉じる" else null,
-                            duration = if (message.isError) SnackbarDuration.Long else SnackbarDuration.Short
+                            actionLabel = label,
+                            duration = duration
                         )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            message.onAction?.invoke()
+                        }
                     }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
+                    if (!isSessionLoaded) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            CircularProgressIndicator(color = PixivBlue)
+                        }
+                    } else if (!isLoggedIn) {
+                        Scaffold(
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            modifier = Modifier.fillMaxSize()
+                        ) { innerPadding ->
+                            LoginGateScreen(
+                                onStartBrowserLogin = {
+                                    launchExternalBrowserLogin {
+                                        showOAuthWebDialog = true
+                                    }
+                                },
+                                onStartOAuthWebLogin = {
+                                    showOAuthWebDialog = true
+                                },
+                                onLoginWithToken = { token ->
+                                    viewModel.loginWithRefreshToken(token)
+                                },
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                    } else {
                     Scaffold(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
@@ -270,7 +387,7 @@ class MainActivity : ComponentActivity() {
                                         currentUser = currentUser,
                                         filterOptions = filterOptions,
                                         appSettings = appSettings,
-                                        mutedCount = mutedUsers.size + mutedTags.size,
+                                        mutedCount = mutedUsers.size + mutedTags.size + mutedIllusts.size,
                                         bookmarkQueueCount = bookmarkQueueCount,
                                         bookmarkCooldownActive = bookmarkCooldownActive,
                                         onSelectFeedMode = { viewModel.setHomeFeedMode(it) },
@@ -285,7 +402,14 @@ class MainActivity : ComponentActivity() {
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
-                                        onResetFilter = { viewModel.updateFilter(FilterOptions()) }
+                                        onResetFilter = { viewModel.updateFilter(FilterOptions()) },
+                                        onMuteIllust = { viewModel.muteIllust(it) },
+                                        onReduceAuthorFrequency = { frequencySheetAuthor = it },
+                                        onOpenAuthor = { viewModel.openAuthorDetail(it) },
+                                        availableUpdate = availableUpdate,
+                                        onDownloadUpdate = { openUpdateDownload(it) },
+                                        onDismissUpdateBanner = { viewModel.dismissUpdateForSession() },
+                                        onSkipUpdateVersion = { viewModel.skipUpdateVersion(it) }
                                     )
                                 }
 
@@ -304,7 +428,10 @@ class MainActivity : ComponentActivity() {
                                         onSelectIllust = { viewModel.openIllustDetail(it) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
-                                        onDownload = { viewModel.downloadImage(it) }
+                                        onDownload = { viewModel.downloadImage(it) },
+                                        onMuteIllust = { viewModel.muteIllust(it) },
+                                        onReduceAuthorFrequency = { frequencySheetAuthor = it },
+                                        onOpenAuthor = { viewModel.openAuthorDetail(it) }
                                     )
                                 }
 
@@ -341,7 +468,9 @@ class MainActivity : ComponentActivity() {
                                         onFollowToggle = { viewModel.toggleFollowAuthor(it) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
-                                        onDownload = { viewModel.downloadImage(it) }
+                                        onDownload = { viewModel.downloadImage(it) },
+                                        onMuteIllust = { viewModel.muteIllust(it) },
+                                        onReduceAuthorFrequency = { frequencySheetAuthor = it }
                                     )
                                 }
 
@@ -371,7 +500,10 @@ class MainActivity : ComponentActivity() {
                                         onSelectIllust = { viewModel.openIllustDetail(it) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
-                                        onDownload = { viewModel.downloadImage(it) }
+                                        onDownload = { viewModel.downloadImage(it) },
+                                        onMuteIllust = { viewModel.muteIllust(it) },
+                                        onReduceAuthorFrequency = { frequencySheetAuthor = it },
+                                        onOpenAuthor = { viewModel.openAuthorDetail(it) }
                                     )
                                 }
 
@@ -412,7 +544,33 @@ class MainActivity : ComponentActivity() {
                                             Coil.imageLoader(this@MainActivity).memoryCache?.clear()
                                             viewModel.showMessage("画像キャッシュを削除しました")
                                         },
-                                        onResetAllSettings = { viewModel.resetAllSettings() }
+                                        onResetAllSettings = { viewModel.resetAllSettings() },
+                                        ugoiraCacheSizeBytes = ugoiraCacheSizeBytes,
+                                        onClearUgoiraCache = {
+                                            viewModel.clearUgoiraCache()
+                                            ugoiraCacheSizeBytes = 0L
+                                        },
+                                        availableUpdate = availableUpdate,
+                                        isCheckingUpdate = isCheckingUpdate,
+                                        lastUpdateStatus = lastUpdateStatus,
+                                        onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                        onDownloadUpdate = { openUpdateDownload(it) },
+                                        onOpenReleasesPage = { url -> openExternalUrl(url) },
+                                        onExportApk = {
+                                            exportApkLauncher.launch(
+                                                ApkExporter.defaultExportFileName(
+                                                    this@MainActivity,
+                                                    BuildConfig.VERSION_NAME
+                                                )
+                                            )
+                                        },
+                                        onShareApk = { shareInstalledApk() },
+                                        onExportBackup = {
+                                            exportBackupLauncher.launch(BackupManager.defaultBackupFileName())
+                                        },
+                                        onImportBackup = {
+                                            importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                        }
                                     )
                                 }
                             }
@@ -429,14 +587,35 @@ class MainActivity : ComponentActivity() {
                             AuthorDetailScreen(
                                 author = author,
                                 illusts = authorIllusts,
+                                loadedTotalCount = authorLoadedCount,
                                 isLoading = isLoadingAuthor,
+                                isLoadingMore = isLoadingMoreAuthor,
+                                hasMore = authorHasMore,
                                 isFollowed = followedAuthorIds.contains(author.id),
+                                appearanceWeightPercent = userFrequencyWeightMap[author.id] ?: 100,
+                                searchQuery = authorSearchQuery,
+                                searchTarget = authorSearchTarget,
+                                filterOptions = authorFilterOptions,
+                                tagSuggestions = authorTagSuggestions,
+                                topTags = authorTopTags,
                                 onBack = { viewModel.closeAuthorDetail() },
                                 onFollowToggle = { viewModel.toggleFollowAuthor(author.id) },
                                 onMuteAuthor = { viewModel.muteUser(it) },
+                                onMuteIllust = { viewModel.muteIllust(it) },
+                                onUpdateWeight = { a, w -> viewModel.setUserFrequencyWeight(a, w) },
+                                onSearchQueryChange = { viewModel.setAuthorSearchQuery(it) },
+                                onExecuteSearch = { viewModel.executeAuthorSearch(it) },
+                                onApplyTagSuggestion = { viewModel.applyAuthorTagSuggestion(it) },
+                                onClearSuggestions = { viewModel.clearAuthorTagSuggestions() },
+                                onSearchTargetChange = { viewModel.setAuthorSearchTarget(it) },
+                                onUpdateFilter = { viewModel.updateAuthorFilterOptions(it) },
+                                onLoadMore = { viewModel.loadMoreAuthorIllusts() },
+                                onDeepLoadMore = { viewModel.deepLoadAuthorIllusts() },
+                                onRandomPick = { viewModel.openAuthorRandomIllust() },
                                 onSelectIllust = { viewModel.openIllustDetail(it) },
                                 onBookmarkToggle = { viewModel.toggleBookmark(it) },
-                                onDownload = { viewModel.downloadImage(it) }
+                                onDownload = { viewModel.downloadImage(it) },
+                                onNotify = { msg -> viewModel.showMessage(msg) }
                             )
                         }
                     }
@@ -452,6 +631,10 @@ class MainActivity : ComponentActivity() {
                                 isFollowed = followedAuthorIds.contains(illust.author.id),
                                 relatedIllusts = relatedIllusts,
                                 imageQuality = appSettings.imageQuality,
+                                ugoiraRepository = viewModel.ugoiraRepository,
+                                authorFrequencyWeightPercent = userFrequencyWeightMap[illust.author.id] ?: 100,
+                                onMuteIllust = { viewModel.muteIllust(it) },
+                                onUpdateAuthorWeight = { a, w -> viewModel.setUserFrequencyWeight(a, w) },
                                 onBack = { viewModel.closeIllustDetail() },
                                 onBookmarkToggle = { viewModel.toggleBookmark(illust) },
                                 onPrivateBookmark = { viewModel.addPrivateBookmark(illust) },
@@ -479,6 +662,15 @@ class MainActivity : ComponentActivity() {
                     }
 
                     // Modals & Sheets
+                    frequencySheetAuthor?.let { targetAuthor ->
+                        FrequencyWeightSheet(
+                            author = targetAuthor,
+                            currentWeightPercent = userFrequencyWeightMap[targetAuthor.id] ?: 100,
+                            onApplyWeight = { w -> viewModel.setUserFrequencyWeight(targetAuthor, w) },
+                            onDismiss = { frequencySheetAuthor = null }
+                        )
+                    }
+
                     if (showFilterSheet) {
                         FilterBottomSheet(
                             sheetState = filterSheetState,
@@ -495,9 +687,14 @@ class MainActivity : ComponentActivity() {
                         MuteManagerDialog(
                             mutedUsers = mutedUsers,
                             mutedTags = mutedTags,
+                            mutedIllusts = mutedIllusts,
+                            userFrequencyWeights = userFrequencyWeights,
                             onDismiss = { showMuteDialog = false },
                             onUnmuteUser = { viewModel.unmuteUser(it) },
                             onUnmuteTag = { viewModel.unmuteTag(it) },
+                            onUnmuteIllust = { viewModel.unmuteIllust(it) },
+                            onUpdateUserWeight = { a, w -> viewModel.setUserFrequencyWeight(a, w) },
+                            onRemoveUserWeight = { viewModel.removeUserFrequencyWeight(it) },
                             onAddMuteUser = { viewModel.muteUser(it) },
                             onAddMuteTag = { viewModel.muteTag(it) },
                             onClearAllMutes = { viewModel.clearAllMutes() }
@@ -521,10 +718,14 @@ class MainActivity : ComponentActivity() {
                             onLoginWithToken = { refreshToken ->
                                 viewModel.loginWithRefreshToken(refreshToken)
                             },
-                            onSwitchGuestMode = { viewModel.setGuestMode() },
-                            onLogout = { viewModel.logout() }
+                            onLogout = {
+                                showLoginDialog = false
+                                viewModel.logout()
+                            }
                         )
                     }
+
+                    } // end else (logged-in main UI)
 
                     if (showOAuthWebDialog) {
                         PixivOAuthWebViewDialog(
@@ -540,7 +741,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (showHistoryDialog) {
+                    if (showHistoryDialog && isLoggedIn) {
                         HistoryDialog(
                             isLoggedIn = isLoggedIn,
                             accountHistory = accountBrowsingHistory,
@@ -567,7 +768,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (showFollowingDialog) {
+                    if (showFollowingDialog && isLoggedIn) {
                         FollowingDialog(
                             isLoggedIn = isLoggedIn,
                             followingUsers = followingUsers,
@@ -612,6 +813,40 @@ class MainActivity : ComponentActivity() {
                     userId != null -> viewModel.openAuthorById(userId)
                 }
             }
+        }
+    }
+
+    private fun openUpdateDownload(info: UpdateInfo) {
+        val targetUrl = info.apkDownloadUrl ?: info.releasePageUrl
+        openExternalUrl(targetUrl)
+    }
+
+    private fun openExternalUrl(url: String) {
+        if (!url.startsWith("https://")) {
+            viewModel.showMessage("無効なURLです", isError = true)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            viewModel.showMessage("ブラウザを開けませんでした", isError = true)
+        }
+    }
+
+    private fun shareInstalledApk() {
+        lifecycleScope.launch {
+            viewModel.showMessage("共有用APKを準備中...")
+            ApkExporter.prepareApkShareIntent(this@MainActivity, BuildConfig.VERSION_NAME)
+                .onSuccess { shareIntent ->
+                    val chooser = Intent.createChooser(shareIntent, "PxEsora APKを共有")
+                    startActivity(chooser)
+                }
+                .onFailure { e ->
+                    viewModel.showMessage("APK共有失敗: ${e.message}", isError = true)
+                }
         }
     }
 
