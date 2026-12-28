@@ -6,4 +6,4 @@
  * 例: export const DEFAULT_WORKER_URL = 'https://pxesora-api.your-name.workers.dev';
  * （末尾のスラッシュは不要。ローカルで node web/server.mjs を使う場合は空文字のまま）
  */
-export const DEFAULT_WORKER_URL = '';
+export const DEFAULT_WORKER_URL = 'https://pxesora-api.mayonezuch.workers.dev';
