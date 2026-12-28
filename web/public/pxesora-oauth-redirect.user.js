@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PxEsora OAuth 自動復帰ヘルパー
 // @namespace    https://morumtool.github.io/
-// @version      1.0.0
-// @description  pixivログイン後の白いコールバック画面で止まらず、PxEsora Webへ自動で戻るためのヘルパー（パスワード等は一切扱いません）
+// @version      1.1.0
+// @description  pixivログイン後の白いコールバック画面で止まらず、PxEsora Webへ自動で戻ってウィンドウを閉じるためのヘルパー（パスワード等は一切扱いません）
 // @match        https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback*
 // @match        https://morumtool.github.io/*
 // @match        http://localhost/*
@@ -71,6 +71,21 @@
     }
   }
 
+  function showClosingNotice() {
+    const render = () => {
+      if (!document.body) return;
+      document.body.textContent = '認証が完了しました。このウィンドウは自動で閉じます。';
+      document.body.style.fontFamily = 'sans-serif';
+      document.body.style.padding = '24px';
+      document.body.style.textAlign = 'center';
+    };
+    if (document.body) {
+      render();
+    } else {
+      document.addEventListener('DOMContentLoaded', render, { once: true });
+    }
+  }
+
   async function handlePixivCallback() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
@@ -89,11 +104,36 @@
       return;
     }
 
-    // Single-use: clear immediately before redirecting back
+    // Single-use: clear immediately before handing off the authorization code
     await storageDelete(PENDING_KEY);
 
     const target = new URL(safeReturn);
     target.searchParams.set('code', code);
+
+    // If opened as a popup/child window, hand the code back directly and close automatically
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(
+          { type: 'pxesora-oauth-code', code },
+          target.origin
+        );
+        showClosingNotice();
+        try {
+          window.close();
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          if (!window.closed) {
+            window.location.replace(target.toString());
+          }
+        }, 400);
+        return;
+      }
+    } catch {
+      // fall through to same-tab redirect
+    }
+
     window.location.replace(target.toString());
   }
 
