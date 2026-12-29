@@ -43,7 +43,9 @@ import com.example.data.network.PixivNetworkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -313,6 +315,71 @@ class PixivRepository(
         }
     }
 
+    private suspend fun fetchR18Supplement(
+        authHeader: String,
+        mangaOnly: Boolean,
+        preferWeekly: Boolean
+    ): List<Illust> {
+        if (authHeader.isEmpty()) return emptyList()
+        val collected = mutableListOf<Illust>()
+        val mode = when {
+            mangaOnly && preferWeekly -> "week_r18_manga"
+            mangaOnly -> "day_r18_manga"
+            preferWeekly -> "week_r18"
+            else -> "day_r18"
+        }
+        try {
+            val rankRes = PixivNetworkClient.apiService.getRanking(
+                authHeader = authHeader,
+                mode = mode
+            )
+            if (rankRes.isSuccessful && rankRes.body() != null) {
+                collected.addAll(rankRes.body()!!.illusts.map { it.toDomain() }.filter { it.isR18 })
+            }
+        } catch (_: Exception) {
+        }
+
+        if (collected.size < 6) {
+            try {
+                val query = if (mangaOnly) "R-18 漫画" else "R-18"
+                val searchRes = PixivNetworkClient.apiService.searchIllust(
+                    authHeader = authHeader,
+                    word = query,
+                    searchTarget = if (mangaOnly) "partial_match_for_tags" else "exact_match_for_tags",
+                    sort = "date_desc",
+                    offset = if (preferWeekly) 30 else null
+                )
+                if (searchRes.isSuccessful && searchRes.body() != null) {
+                    val extra = searchRes.body()!!.illusts.map { it.toDomain() }.filter { it.isR18 }
+                    val seen = collected.map { it.id }.toSet()
+                    collected.addAll(extra.filterNot { seen.contains(it.id) })
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return collected
+    }
+
+    private fun interleaveR18Works(base: List<Illust>, r18Pool: List<Illust>): List<Illust> {
+        if (r18Pool.isEmpty()) return base
+        val seen = base.map { it.id }.toMutableSet()
+        val extraR18 = r18Pool.filter { seen.add(it.id) }
+        if (extraR18.isEmpty()) return base
+
+        val merged = mutableListOf<Illust>()
+        var rIdx = 0
+        base.forEachIndexed { index, item ->
+            merged.add(item)
+            if ((index + 1) % 2 == 0 && rIdx < extraR18.size) {
+                merged.add(extraR18[rIdx++])
+            }
+        }
+        while (rIdx < extraR18.size) {
+            merged.add(extraR18[rIdx++])
+        }
+        return merged
+    }
+
     suspend fun getRecommendedIllusts(
         filter: FilterOptions,
         nextUrl: String? = null,
@@ -326,26 +393,51 @@ class PixivRepository(
         val authHeader = authManager.getAuthHeader()
 
         try {
-            val response = when {
-                !nextUrl.isNullOrEmpty() && authHeader.isNotEmpty() -> {
-                    PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = nextUrl)
+            val (response, r18Extra) = coroutineScope {
+                val r18Deferred = if (!filter.safeModeOnly && authHeader.isNotEmpty()) {
+                    async {
+                        fetchR18Supplement(
+                            authHeader = authHeader,
+                            mangaOnly = false,
+                            preferWeekly = !nextUrl.isNullOrEmpty()
+                        )
+                    }
+                } else {
+                    null
                 }
-                authHeader.isNotEmpty() -> {
-                    PixivNetworkClient.apiService.getRecommended(authHeader = authHeader)
+                val mainResp = when {
+                    !nextUrl.isNullOrEmpty() && authHeader.isNotEmpty() -> {
+                        PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = nextUrl)
+                    }
+                    authHeader.isNotEmpty() -> {
+                        PixivNetworkClient.apiService.getRecommended(authHeader = authHeader)
+                    }
+                    else -> {
+                        PixivNetworkClient.apiService.getRanking(authHeader = "", mode = RankingMode.DAY.key)
+                    }
                 }
-                else -> {
-                    PixivNetworkClient.apiService.getRanking(authHeader = "", mode = RankingMode.DAY.key)
-                }
+                mainResp to (r18Deferred?.await() ?: emptyList())
             }
 
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
-                val rawList = body.illusts.map { it.toDomain() }
+                val baseList = body.illusts.map { it.toDomain() }
+                val rawList = if (!filter.safeModeOnly && baseList.count { it.isR18 } < 5) {
+                    interleaveR18Works(baseList, r18Extra)
+                } else {
+                    baseList
+                }
                 val processed = filterAndSort(
                     rawList, filter, mutedIds, mutedTags, bookmarkedIds,
                     mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
                 )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+            } else if (r18Extra.isNotEmpty()) {
+                val processed = filterAndSort(
+                    r18Extra, filter, mutedIds, mutedTags, bookmarkedIds,
+                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                )
+                return@withContext PagedResult(processed, null, isDemo = false)
             }
         } catch (_: Exception) {
         }
@@ -377,21 +469,40 @@ class PixivRepository(
         val authHeader = authManager.getAuthHeader()
 
         try {
-            val response = when {
-                !nextUrl.isNullOrEmpty() && authHeader.isNotEmpty() -> {
-                    PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = nextUrl)
+            val (response, r18Extra) = coroutineScope {
+                val r18Deferred = if (!filter.safeModeOnly && authHeader.isNotEmpty()) {
+                    async {
+                        fetchR18Supplement(
+                            authHeader = authHeader,
+                            mangaOnly = true,
+                            preferWeekly = !nextUrl.isNullOrEmpty()
+                        )
+                    }
+                } else {
+                    null
                 }
-                authHeader.isNotEmpty() -> {
-                    PixivNetworkClient.apiService.getMangaRecommended(authHeader = authHeader)
+                val mainResp = when {
+                    !nextUrl.isNullOrEmpty() && authHeader.isNotEmpty() -> {
+                        PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = nextUrl)
+                    }
+                    authHeader.isNotEmpty() -> {
+                        PixivNetworkClient.apiService.getMangaRecommended(authHeader = authHeader)
+                    }
+                    else -> {
+                        PixivNetworkClient.apiService.getRanking(authHeader = "", mode = RankingMode.DAY_MANGA.key)
+                    }
                 }
-                else -> {
-                    PixivNetworkClient.apiService.getRanking(authHeader = "", mode = RankingMode.DAY_MANGA.key)
-                }
+                mainResp to (r18Deferred?.await() ?: emptyList())
             }
 
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
-                val rawList = body.illusts.map { it.toDomain() }
+                val baseList = body.illusts.map { it.toDomain() }
+                val rawList = if (!filter.safeModeOnly && baseList.count { it.isR18 } < 5) {
+                    interleaveR18Works(baseList, r18Extra)
+                } else {
+                    baseList
+                }
                 val processed = filterAndSort(
                     rawList,
                     filter.copy(illustType = IllustTypeFilter.ALL),
@@ -403,6 +514,18 @@ class PixivRepository(
                     frequencySeed = frequencySeed
                 )
                 return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+            } else if (r18Extra.isNotEmpty()) {
+                val processed = filterAndSort(
+                    r18Extra,
+                    filter.copy(illustType = IllustTypeFilter.ALL),
+                    mutedIds,
+                    mutedTags,
+                    bookmarkedIds,
+                    mutedIllustIds = mutedWorks,
+                    userWeights = weights,
+                    frequencySeed = frequencySeed
+                )
+                return@withContext PagedResult(processed, null, isDemo = false)
             }
         } catch (_: Exception) {
         }

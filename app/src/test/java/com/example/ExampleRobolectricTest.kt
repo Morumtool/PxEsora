@@ -246,4 +246,87 @@ class ExampleRobolectricTest {
         assertTrue("background drawable must be non-null", adaptive.background != null)
         assertTrue("foreground drawable must be non-null", adaptive.foreground != null)
     }
+
+    @Test
+    fun `default filter active count is zero and r18 ranking modes have expected keys`() {
+        val defaultFilter = FilterOptions()
+        assertEquals(0, defaultFilter.activeFilterCount)
+        assertTrue(defaultFilter.safeModeOnly)
+
+        assertFalse(com.example.data.model.RankingMode.DAY.isR18Mode)
+        assertTrue(com.example.data.model.RankingMode.DAY_R18.isR18Mode)
+        assertEquals("day_r18", com.example.data.model.RankingMode.DAY_R18.key)
+        assertEquals("week_r18", com.example.data.model.RankingMode.WEEK_R18.key)
+        assertEquals("day_r18_manga", com.example.data.model.RankingMode.DAY_R18_MANGA.key)
+    }
+
+    @Test
+    fun `auto backup is enabled by default and restores settings filters mutes and theme`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.AppPreferencesManager(context)
+        val database = AppDatabase.getInstance(context)
+        prefs.resetAll()
+        database.muteDao().clearAllMutedUsers()
+        database.muteDao().clearAllMutedTags()
+        database.muteDao().clearAllMutedIllusts()
+
+        val defaultSettings = prefs.loadAppSettings()
+        assertTrue("autoBackupEnabled must default to true", defaultSettings.autoBackupEnabled)
+
+        val author = Author(id = 777L, name = "BackupArtist", account = "backup_artist")
+        database.muteDao().insertMutedUser(
+            com.example.data.local.MutedUserEntity(
+                userId = author.id,
+                userName = author.name,
+                userAccount = author.account,
+                avatarUrl = ""
+            )
+        )
+        database.muteDao().insertMutedTag(com.example.data.local.MutedTagEntity(tagName = "TestMutedTag"))
+
+        val savedFilter = FilterOptions(safeModeOnly = false, minBookmarks = 1234)
+        val savedSettings = defaultSettings.copy(gridColumns = 3, autoBackupEnabled = true)
+        val savedTheme = com.example.data.model.ThemeConfig(
+            themeMode = com.example.data.model.ThemeMode.DARK,
+            cardCornerRadiusDp = 20
+        )
+
+        val backupResult = com.example.data.backup.BackupManager.performAutoBackup(
+            context = context,
+            filterOptions = savedFilter,
+            appSettings = savedSettings,
+            database = database,
+            themeConfig = savedTheme
+        )
+        assertTrue("performAutoBackup should succeed", backupResult.isSuccess)
+
+        val info = com.example.data.backup.BackupManager.getLatestAutoBackupInfo(context)
+        assertTrue("AutoBackupInfo should be readable", info != null && info.snapshotCount >= 1)
+
+        // Wipe state then restore from latest auto-backup
+        prefs.resetAll()
+        database.muteDao().clearAllMutedUsers()
+        database.muteDao().clearAllMutedTags()
+
+        val restoredResult = com.example.data.backup.BackupManager.restoreLatestAutoBackup(
+            context = context,
+            database = database,
+            preferencesManager = prefs,
+            currentFilter = FilterOptions(),
+            currentSettings = com.example.data.model.AppSettings()
+        )
+        assertTrue("restoreLatestAutoBackup should succeed", restoredResult.isSuccess)
+        val summary = restoredResult.getOrThrow()
+        assertFalse(summary.filterOptions.safeModeOnly)
+        assertEquals(1234, summary.filterOptions.minBookmarks)
+        assertEquals(3, summary.appSettings.gridColumns)
+        assertEquals(com.example.data.model.ThemeMode.DARK, summary.themeConfig.themeMode)
+        assertEquals(20, summary.themeConfig.cardCornerRadiusDp)
+        assertEquals(1, summary.mutedUsersCount)
+        assertEquals(1, summary.mutedTagsCount)
+
+        prefs.resetAll()
+        database.muteDao().clearAllMutedUsers()
+        database.muteDao().clearAllMutedTags()
+    }
 }

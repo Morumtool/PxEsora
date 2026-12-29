@@ -188,13 +188,27 @@ fun IllustCard(
                     }
                 }
 
-                // Top-Right: Badges (Multi-page, AI, Ugoira, Manga)
+                // Top-Right: Badges (R-18, Multi-page, AI, Ugoira, Manga)
                 Row(
                     modifier = Modifier
                         .padding(6.dp)
                         .align(Alignment.TopEnd),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (illust.isR18) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFDC2626).copy(alpha = 0.92f)
+                        ) {
+                            Text(
+                                text = "R-18",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (illust.type == "ugoira") {
                         Surface(
                             shape = RoundedCornerShape(6.dp),

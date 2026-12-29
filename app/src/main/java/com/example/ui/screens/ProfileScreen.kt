@@ -99,6 +99,7 @@ import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import coil.compose.AsyncImage
 import com.example.BuildConfig
+import com.example.data.backup.AutoBackupInfo
 import com.example.data.model.AccountProfileStats
 import com.example.data.model.AiFilter
 import com.example.data.model.AppSettings
@@ -160,6 +161,9 @@ fun ProfileScreen(
     onShareApk: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    autoBackupInfo: AutoBackupInfo? = null,
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreAutoBackup: () -> Unit = {},
     themeConfig: ThemeConfig = ThemeConfig(),
     onUpdateThemeConfig: (ThemeConfig) -> Unit = {},
     onOpenThemeCustomizer: () -> Unit = {}
@@ -167,11 +171,21 @@ fun ProfileScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     var showResetDialog by remember { mutableStateOf(false) }
+    var showRestoreAutoBackupDialog by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var repoInput by remember(appSettings.githubRepo) { mutableStateOf(appSettings.githubRepo) }
     var cacheSizeLabel by remember { mutableStateOf("計測中...") }
     var ugoiraClearedLocal by remember { mutableStateOf(false) }
     var adbCopied by remember { mutableStateOf(false) }
+
+    val autoBackupTimeLabel = remember(autoBackupInfo?.timestampMs, appSettings.lastAutoBackupAt) {
+        val ts = autoBackupInfo?.timestampMs?.takeIf { it > 0L } ?: appSettings.lastAutoBackupAt
+        if (ts <= 0L) {
+            "まだ作成されていません"
+        } else {
+            SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date(ts))
+        }
+    }
 
     val apkInstallInfo = remember(context) { ApkExporter.getInstallInfo(context) }
     val apkSizeLabel = remember(apkInstallInfo) {
@@ -267,6 +281,34 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetDialog = false }) { Text("キャンセル") }
+            }
+        )
+    }
+
+    if (showRestoreAutoBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreAutoBackupDialog = false },
+            title = { Text("自動バックアップから復元しますか？") },
+            text = {
+                val infoText = autoBackupInfo?.let {
+                    "\n\n保存日時: $autoBackupTimeLabel\n内容: ${it.summaryText}"
+                } ?: ""
+                Text("最後に自動保存されたフィルター・設定・テーマ・ミュート・頻度調整を適用します。$infoText")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestoreAutoBackupDialog = false
+                        onRestoreAutoBackup()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PixivBlue),
+                    modifier = Modifier.testTag("confirm_restore_auto_backup_button")
+                ) {
+                    Text("復元する")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreAutoBackupDialog = false }) { Text("キャンセル") }
             }
         )
     }
@@ -737,17 +779,51 @@ fun ProfileScreen(
                 }
             )
             SettingDivider()
+            SettingSwitchRow(
+                icon = Icons.Default.Sync,
+                title = "自動バックアップ (標準ON)",
+                subtitle = if (appSettings.autoBackupEnabled) {
+                    val detail = autoBackupInfo?.let { " • ${it.summaryText} (履歴${it.snapshotCount}世代)" } ?: ""
+                    "最終保存: $autoBackupTimeLabel$detail"
+                } else {
+                    "オフ（変更時の自動保存を停止中）"
+                },
+                checked = appSettings.autoBackupEnabled,
+                onCheckedChange = { onUpdateSettings(appSettings.copy(autoBackupEnabled = it)) },
+                modifier = Modifier.testTag("auto_backup_switch")
+            )
+            SettingDivider()
+            SettingMenuRow(
+                icon = Icons.Default.Save,
+                title = "自動バックアップを今すぐ実行",
+                subtitle = if (autoBackupInfo?.hasPublicDownloadsCopy == true) {
+                    "アプリ内 + Downloads/PxEsora にも最新スナップショットを保存"
+                } else {
+                    "最新のスナップショットを即時作成（最大5世代保持）"
+                },
+                onClick = onRunAutoBackupNow,
+                modifier = Modifier.testTag("run_auto_backup_now_button")
+            )
+            SettingDivider()
+            SettingMenuRow(
+                icon = Icons.Default.RestartAlt,
+                title = "最新の自動バックアップから復元",
+                subtitle = autoBackupInfo?.let { "$autoBackupTimeLabel • ${it.summaryText}" } ?: "作成済みの自動バックアップがありません",
+                onClick = { showRestoreAutoBackupDialog = true },
+                modifier = Modifier.testTag("restore_auto_backup_button")
+            )
+            SettingDivider()
             SettingMenuRow(
                 icon = Icons.Default.Upload,
-                title = "設定・非表示リストをバックアップ (JSON)",
-                subtitle = "フィルター・ミュート・出現頻度設定を保存（トークン除外）",
+                title = "設定・非表示リストを書き出し (JSON)",
+                subtitle = "任意の場所へ手動でJSON保存（トークン除外）",
                 onClick = onExportBackup
             )
             SettingDivider()
             SettingMenuRow(
                 icon = Icons.Default.Download,
-                title = "バックアップから復元 (JSON)",
-                subtitle = "端末のJSONファイルから設定とミュートをインポート",
+                title = "JSONファイルから復元",
+                subtitle = "端末のJSONファイルを選択してインポート",
                 onClick = onImportBackup
             )
             SettingDivider()
@@ -1066,12 +1142,13 @@ private fun SettingMenuRow(
     subtitle: String,
     badge: String? = null,
     badgeColor: Color = PixivBlue,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -1103,12 +1180,13 @@ private fun SettingSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 10.dp)

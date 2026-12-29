@@ -67,6 +67,8 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_DISMISSED_VERSION_TAG = stringPreferencesKey("dismissed_version_tag")
     private val KEY_THEME_CONFIG = stringPreferencesKey("theme_config_json")
     private val KEY_SHOW_VISITED_BADGE = booleanPreferencesKey("show_visited_badge")
+    private val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+    private val KEY_LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
 
     suspend fun loadFilterOptions(): FilterOptions {
         val prefs = context.settingsDataStore.data.first()
@@ -125,7 +127,9 @@ class AppPreferencesManager(private val context: Context) {
             updateCheckIntervalHours = prefs[KEY_UPDATE_INTERVAL_HOURS] ?: 24,
             lastUpdateCheckAt = prefs[KEY_LAST_UPDATE_CHECK_AT] ?: 0L,
             dismissedVersionTag = prefs[KEY_DISMISSED_VERSION_TAG] ?: "",
-            showVisitedBadge = prefs[KEY_SHOW_VISITED_BADGE] ?: true
+            showVisitedBadge = prefs[KEY_SHOW_VISITED_BADGE] ?: true,
+            autoBackupEnabled = prefs[KEY_AUTO_BACKUP_ENABLED] ?: true,
+            lastAutoBackupAt = prefs[KEY_LAST_AUTO_BACKUP_AT] ?: 0L
         )
     }
 
@@ -151,6 +155,8 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_LAST_UPDATE_CHECK_AT] = settings.lastUpdateCheckAt
             prefs[KEY_DISMISSED_VERSION_TAG] = settings.dismissedVersionTag
             prefs[KEY_SHOW_VISITED_BADGE] = settings.showVisitedBadge
+            prefs[KEY_AUTO_BACKUP_ENABLED] = settings.autoBackupEnabled
+            prefs[KEY_LAST_AUTO_BACKUP_AT] = settings.lastAutoBackupAt
         }
     }
 

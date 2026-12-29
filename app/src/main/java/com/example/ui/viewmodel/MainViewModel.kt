@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.backup.AutoBackupInfo
 import com.example.data.backup.BackupManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferencesManager
@@ -130,6 +131,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val downloadUpdateState: StateFlow<DownloadUpdateState> = _downloadUpdateState.asStateFlow()
 
     private var downloadUpdateJob: Job? = null
+
+    // Automatic rolling backup state
+    private val _autoBackupInfo = MutableStateFlow<AutoBackupInfo?>(null)
+    val autoBackupInfo: StateFlow<AutoBackupInfo?> = _autoBackupInfo.asStateFlow()
+    private var autoBackupJob: Job? = null
 
     // Ranking Mode & Optional Historical Date (yyyy-MM-dd)
     private val _rankingMode = MutableStateFlow(RankingMode.DAY)
@@ -397,6 +403,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _settingsLoaded.value = true
 
+            // Load auto-backup status and ensure a fresh rolling snapshot if enabled
+            val latestBackup = BackupManager.getLatestAutoBackupInfo(getApplication())
+            _autoBackupInfo.value = latestBackup
+            if (savedSettings.autoBackupEnabled) {
+                val backupStaleMs = 6L * 60L * 60L * 1000L
+                val lastAt = latestBackup?.timestampMs ?: savedSettings.lastAutoBackupAt
+                if (latestBackup == null || System.currentTimeMillis() - lastAt >= backupStaleMs) {
+                    performAutoBackupInternal(showSuccessToast = false)
+                }
+            }
+
             // Quiet, non-intrusive auto-update check only if enabled & interval elapsed
             if (savedSettings.autoUpdateCheckEnabled && savedSettings.updateCheckIntervalHours > 0) {
                 val intervalMs = savedSettings.updateCheckIntervalHours.toLong() * 60L * 60L * 1000L
@@ -591,18 +608,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Persisted FilterOptions & AppSettings ---
     fun updateFilter(options: FilterOptions) {
         _filterOptions.value = options
+        if (options.safeModeOnly && _rankingMode.value.isR18Mode) {
+            _rankingMode.value = RankingMode.DAY
+        }
         viewModelScope.launch {
             preferencesManager.saveFilterOptions(options)
         }
+        scheduleAutoBackup()
         refreshAllTabs()
     }
 
     fun updateAppSettings(settings: AppSettings) {
+        val newlyEnabled = settings.autoBackupEnabled && !_appSettings.value.autoBackupEnabled
         _appSettings.value = settings
         repository.rateLimitProtectionEnabled = settings.bookmarkRateLimitProtection
         repository.saveFilenameFormat = settings.saveFilenameFormat
         viewModelScope.launch {
             preferencesManager.saveAppSettings(settings)
+        }
+        if (settings.autoBackupEnabled) {
+            scheduleAutoBackup(immediate = newlyEnabled)
+        } else {
+            autoBackupJob?.cancel()
         }
     }
 
@@ -611,6 +638,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesManager.saveThemeConfig(config)
         }
+        scheduleAutoBackup()
     }
 
     fun resetThemeConfig() {
@@ -619,6 +647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesManager.saveThemeConfig(defaultTheme)
         }
+        scheduleAutoBackup()
     }
 
     // --- GitHub Releases Update Check (Non-intrusive) ---
@@ -783,6 +812,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun scheduleAutoBackup(immediate: Boolean = false) {
+        if (!_appSettings.value.autoBackupEnabled) return
+        autoBackupJob?.cancel()
+        autoBackupJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(1200L)
+            }
+            performAutoBackupInternal(showSuccessToast = false)
+        }
+    }
+
+    private suspend fun performAutoBackupInternal(showSuccessToast: Boolean) {
+        val result = BackupManager.performAutoBackup(
+            context = getApplication(),
+            filterOptions = _filterOptions.value,
+            appSettings = _appSettings.value,
+            database = database,
+            themeConfig = _themeConfig.value
+        )
+        result.onSuccess { info ->
+            _autoBackupInfo.value = info
+            val updated = _appSettings.value.copy(lastAutoBackupAt = info.timestampMs)
+            _appSettings.value = updated
+            preferencesManager.saveAppSettings(updated)
+            if (showSuccessToast) {
+                val mirrorNote = if (info.hasPublicDownloadsCopy) "・Downloads/PxEsora にも保存" else ""
+                emitMessage("自動バックアップを作成しました (${info.summaryText}$mirrorNote)")
+            }
+        }.onFailure { e ->
+            if (showSuccessToast) {
+                emitMessage("自動バックアップ失敗: ${e.message}", isError = true)
+            }
+        }
+    }
+
+    fun runAutoBackupNow() {
+        autoBackupJob?.cancel()
+        viewModelScope.launch {
+            performAutoBackupInternal(showSuccessToast = true)
+        }
+    }
+
+    fun restoreFromLatestAutoBackup() {
+        viewModelScope.launch {
+            val result = BackupManager.restoreLatestAutoBackup(
+                context = getApplication(),
+                database = database,
+                preferencesManager = preferencesManager,
+                currentFilter = _filterOptions.value,
+                currentSettings = _appSettings.value,
+                currentTheme = _themeConfig.value
+            )
+            result.onSuccess { summary ->
+                _filterOptions.value = summary.filterOptions
+                _appSettings.value = summary.appSettings
+                _themeConfig.value = summary.themeConfig
+                repository.rateLimitProtectionEnabled = summary.appSettings.bookmarkRateLimitProtection
+                repository.saveFilenameFormat = summary.appSettings.saveFilenameFormat
+                _autoBackupInfo.value = BackupManager.getLatestAutoBackupInfo(getApplication())
+                emitMessage(
+                    "自動バックアップから復元しました（ユーザー${summary.mutedUsersCount}/タグ${summary.mutedTagsCount}/作品${summary.mutedIllustsCount}/頻度${summary.frequencyWeightsCount}件・テーマ含む）"
+                )
+                refreshAllTabs()
+            }.onFailure { e ->
+                emitMessage("自動バックアップからの復元に失敗しました: ${e.message}", isError = true)
+            }
+        }
+    }
+
     fun clearUgoiraCache() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -814,6 +912,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesManager.saveFilterOptions(updated)
         }
+        scheduleAutoBackup()
         loadHome()
         if (_hasSearched.value) {
             executeSearch(_searchQuery.value, recordHistory = false)
@@ -1688,6 +1787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 actionLabel = "元に戻す",
                 onAction = { unmuteIllust(illust.id) }
             )
+            scheduleAutoBackup()
         }
     }
 
@@ -1696,6 +1796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.unmuteIllust(illustId)
             emitMessage("作品の非表示を解除しました")
             recomputeAuthorFilteredList()
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1705,6 +1806,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.clearAllMutedIllusts()
             emitMessage("非表示作品をすべて解除しました")
             recomputeAuthorFilteredList()
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1725,10 +1827,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onAction = {
                     viewModelScope.launch {
                         repository.setUserFrequencyWeight(author, previous)
+                        scheduleAutoBackup()
                         refreshAllTabs()
                     }
                 }
             )
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1737,6 +1841,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.removeUserFrequencyWeight(userId)
             emitMessage("出現頻度の調整を解除しました (100%)")
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1745,6 +1850,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.clearAllUserFrequencyWeights()
             emitMessage("出現頻度設定をすべてリセットしました")
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1763,6 +1869,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_selectedAuthor.value?.id == author.id) {
                 closeAuthorDetail()
             }
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1771,6 +1878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.unmuteUser(userId)
             emitMessage("ユーザーの非表示を解除しました")
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1783,6 +1891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 actionLabel = "元に戻す",
                 onAction = { unmuteTag(tagName) }
             )
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1791,6 +1900,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.unmuteTag(tagName)
             emitMessage("タグの非表示を解除しました")
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }
@@ -1800,6 +1910,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.clearAllMutes()
             emitMessage("非表示リスト・頻度設定をすべてクリアしました")
             recomputeAuthorFilteredList()
+            scheduleAutoBackup()
             refreshAllTabs()
         }
     }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -39,6 +40,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,6 +83,7 @@ fun FilterBottomSheet(
     var aiFilter by remember { mutableStateOf(initialFilter.aiFilter) }
     var bookmarkStatus by remember { mutableStateOf(initialFilter.bookmarkStatus) }
     var negativeTags by remember { mutableStateOf(initialFilter.negativeTags) }
+    var safeModeOnly by remember { mutableStateOf(initialFilter.safeModeOnly) }
     var newNegativeTagInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -300,6 +304,42 @@ fun FilterBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            // 7b. Safe Mode (R-18)
+            SectionHeader(title = "R-18 / セーフモード", icon = Icons.Default.Security)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (safeModeOnly) "セーフモード ON (R-18を非表示)" else "セーフモード OFF (R-18も表示)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (safeModeOnly) "全年齢向けのみ表示します" else "おすすめ・ランキングにもR-18を含めます",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = safeModeOnly,
+                        onCheckedChange = { safeModeOnly = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = PixivBlue),
+                        modifier = Modifier.testTag("filter_safe_mode_switch")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             // 8. Negative Tags (除外タグ)
             SectionHeader(title = "除外タグ (指定したタグを含む作品を非表示)")
             Row(
@@ -398,7 +438,7 @@ fun FilterBottomSheet(
 
                 Button(
                     onClick = {
-                        val newOptions = FilterOptions(
+                        val newOptions = initialFilter.copy(
                             sortOrder = sortOrder,
                             minBookmarks = minBookmarks,
                             aspectRatio = aspectRatio,
@@ -406,7 +446,8 @@ fun FilterBottomSheet(
                             pageFilter = pageFilter,
                             aiFilter = aiFilter,
                             bookmarkStatus = bookmarkStatus,
-                            negativeTags = negativeTags
+                            negativeTags = negativeTags,
+                            safeModeOnly = safeModeOnly
                         )
                         onApply(newOptions)
                     },

@@ -150,26 +150,43 @@ jobs:
           path: dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk
           if-no-files-found: error
 
+      - name: Prepare release notes
+        run: |
+          BODY_FILE="${{ runner.temp }}/release_body.md"
+          VERSION="${{ steps.meta.outputs.version_name }}"
+          if [ -f RELEASE_NOTES.md ]; then
+            awk -v ver="## v${VERSION}" '
+              $0 == ver { capture=1; next }
+              /^## v/ && capture { exit }
+              capture { print }
+            ' RELEASE_NOTES.md > "$BODY_FILE"
+          fi
+          if [ ! -s "$BODY_FILE" ]; then
+            echo "PxEsora v${VERSION} のアップデートリリースです。" > "$BODY_FILE"
+          fi
+          {
+            echo ""
+            echo "---"
+            echo "- Version: \`${VERSION}\` (code \`${{ steps.meta.outputs.version_code }}\`)"
+            echo "- Variant: \`${{ steps.signing.outputs.build_type }}\`"
+            echo "- Signing: \`${{ steps.signing.outputs.signing_source }}\`"
+            echo "- Cert SHA-256: \`${{ steps.build_apk.outputs.cert_sha256 }}\`"
+            echo "- File: \`PxEsora_v${VERSION}.apk\`"
+          } >> "$BODY_FILE"
+
       - name: Publish GitHub Release with single APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.meta.outputs.version_name }}
           target_commitish: ${{ github.sha }}
           name: PxEsora v${{ steps.meta.outputs.version_name }}
-          body: |
-            Single universal APK built automatically by GitHub Actions (no Split APKs, safe for direct install & `adb install`).
-
-            - Version: `${{ steps.meta.outputs.version_name }}` (code `${{ steps.meta.outputs.version_code }}`)
-            - Variant: `${{ steps.signing.outputs.build_type }}`
-            - Signing: `${{ steps.signing.outputs.signing_source }}`
-            - Cert SHA-256: `${{ steps.build_apk.outputs.cert_sha256 }}`
-            - File: `PxEsora_v${{ steps.meta.outputs.version_name }}.apk`
+          body_path: ${{ runner.temp }}/release_body.md
           files: |
             dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk
             dist/PxEsora_v${{ steps.meta.outputs.version_name }}.apk.sha256
           draft: false
           prerelease: false
           make_latest: 'true'
-          generate_release_notes: true
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

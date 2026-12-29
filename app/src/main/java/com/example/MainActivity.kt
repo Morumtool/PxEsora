@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
                 val bookmarkFilterQuery by viewModel.bookmarkFilterQuery.collectAsStateWithLifecycle()
                 val filterOptions by viewModel.filterOptions.collectAsStateWithLifecycle()
                 val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+                val autoBackupInfo by viewModel.autoBackupInfo.collectAsStateWithLifecycle()
                 val bookmarkQueueCount by viewModel.bookmarkQueueCount.collectAsStateWithLifecycle()
                 val bookmarkCooldownActive by viewModel.bookmarkCooldownActive.collectAsStateWithLifecycle()
 
@@ -656,6 +657,9 @@ class MainActivity : ComponentActivity() {
                                         onImportBackup = {
                                             importBackupLauncher.launch(arrayOf("application/json", "*/*"))
                                         },
+                                        autoBackupInfo = autoBackupInfo,
+                                        onRunAutoBackupNow = { viewModel.runAutoBackupNow() },
+                                        onRestoreAutoBackup = { viewModel.restoreFromLatestAutoBackup() },
                                         themeConfig = themeConfig,
                                         onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
                                         onOpenThemeCustomizer = { showThemeCustomizer = true }

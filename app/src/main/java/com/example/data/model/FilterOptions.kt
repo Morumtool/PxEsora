@@ -65,13 +65,13 @@ data class FilterOptions(
     val activeFilterCount: Int
         get() {
             var count = 0
-            if (sortOrder != SortOrder.NEWEST) count++
+            if (sortOrder != SortOrder.POPULARITY_BOOKMARKS) count++
             if (minBookmarks > 0) count++
             if (minViews > 0) count++
             if (aspectRatio != AspectRatioFilter.ALL) count++
             if (illustType != IllustTypeFilter.ALL) count++
             if (pageFilter != PageFilter.ALL) count++
-            if (aiFilter != AiFilter.ALL) count++
+            if (aiFilter != AiFilter.HIDE_AI) count++
             if (timeRange != TimeRangeFilter.ALL) count++
             if (bookmarkStatus != BookmarkStatusFilter.ALL) count++
             if (negativeTags.isNotEmpty()) count++

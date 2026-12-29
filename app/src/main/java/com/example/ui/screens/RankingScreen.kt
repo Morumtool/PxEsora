@@ -174,7 +174,10 @@ fun RankingScreen(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            RankingMode.values().forEach { mode ->
+            val visibleModes = remember(filterOptions.safeModeOnly) {
+                RankingMode.values().filter { !it.isR18Mode || !filterOptions.safeModeOnly }
+            }
+            visibleModes.forEach { mode ->
                 val isSelected = selectedMode == mode
                 FilterChip(
                     selected = isSelected,
@@ -186,7 +189,7 @@ fun RankingScreen(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PixivBlue,
+                        selectedContainerColor = if (mode.isR18Mode) Color(0xFFDC2626) else PixivBlue,
                         selectedLabelColor = Color.White
                     )
                 )

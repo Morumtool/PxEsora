@@ -285,6 +285,21 @@ fun HomeScreen(
                     )
                 )
             }
+            if (!filterOptions.safeModeOnly) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFDC2626).copy(alpha = 0.14f),
+                    modifier = Modifier.clickable { onOpenFilter() }
+                ) {
+                    Text(
+                        text = "R-18表示中",
+                        fontSize = 10.sp,
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
             if (filterOptions.activeFilterCount > 0) {
                 Text(
                     text = "詳細条件(${filterOptions.activeFilterCount})",

@@ -84,7 +84,7 @@ data class PagedCommentsResult(
     val nextUrl: String? = null
 )
 
-enum class RankingMode(val key: String, val displayName: String) {
+enum class RankingMode(val key: String, val displayName: String, val isR18Mode: Boolean = false) {
     DAY("day", "デイリー"),
     WEEK("week", "ウィークリー"),
     MONTH("month", "マンスリー"),
@@ -92,7 +92,10 @@ enum class RankingMode(val key: String, val displayName: String) {
     ORIGINAL("week_original", "オリジナル"),
     DAY_MALE("day_male", "男子に人気"),
     DAY_FEMALE("day_female", "女子に人気"),
-    DAY_MANGA("day_manga", "マンガ")
+    DAY_MANGA("day_manga", "マンガ"),
+    DAY_R18("day_r18", "R-18 デイリー", isR18Mode = true),
+    WEEK_R18("week_r18", "R-18 ウィークリー", isR18Mode = true),
+    DAY_R18_MANGA("day_r18_manga", "R-18 マンガ", isR18Mode = true)
 }
 
 enum class SearchTarget(val key: String, val label: String) {

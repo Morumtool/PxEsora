@@ -149,6 +149,7 @@ fun IllustDetailScreen(
     val totalPages = if (illust.pages.isNotEmpty()) illust.pages.size else 1
     val pagerState = rememberPagerState(pageCount = { totalPages })
     val thumbnailStripState = rememberLazyListState()
+    val detailScrollState = rememberScrollState()
 
     var showMuteAuthorDialog by remember { mutableStateOf(false) }
     var showMuteIllustDialog by remember { mutableStateOf(false) }
@@ -158,6 +159,10 @@ fun IllustDetailScreen(
     var showFullScreen by remember { mutableStateOf(false) }
     var fullScreenInitialPage by remember { mutableIntStateOf(0) }
     var isVerticalReaderMode by remember(illust.id) { mutableStateOf(illust.type == "manga" && totalPages > 1) }
+
+    LaunchedEffect(illust.id) {
+        detailScrollState.scrollTo(0)
+    }
 
     LaunchedEffect(pagerState.currentPage, totalPages) {
         if (totalPages > 1 && !isVerticalReaderMode) {
@@ -278,7 +283,7 @@ fun IllustDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(detailScrollState)
         ) {
             // Top App Bar
             Row(
@@ -768,12 +773,28 @@ fun IllustDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = illust.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (illust.isR18) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFDC2626),
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            ) {
+                                Text(
+                                    text = "R-18",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = illust.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
