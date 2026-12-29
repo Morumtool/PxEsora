@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,8 +51,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -91,6 +96,7 @@ fun FullScreenImageViewer(
 
     val context = LocalContext.current
     val view = LocalView.current
+    val coroutineScope = rememberCoroutineScope()
     val totalPages = if (illust.pages.isNotEmpty()) illust.pages.size else 1
     val pagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, totalPages - 1),
@@ -99,6 +105,12 @@ fun FullScreenImageViewer(
     var showChrome by remember { mutableStateOf(true) }
     var isSlideshowPlaying by remember { mutableStateOf(false) }
     var slideshowSeconds by remember { mutableIntStateOf(4) }
+    var bgMode by remember { mutableIntStateOf(0) } // 0=Black, 1=DarkGray, 2=White
+    val viewerBgColor = when (bgMode) {
+        1 -> Color(0xFF1F2128)
+        2 -> Color(0xFFF3F4F6)
+        else -> Color.Black
+    }
 
     LaunchedEffect(isSlideshowPlaying, slideshowSeconds, totalPages) {
         if (!isSlideshowPlaying || totalPages <= 1) return@LaunchedEffect
@@ -130,7 +142,7 @@ fun FullScreenImageViewer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(viewerBgColor)
             .testTag("fullscreen_image_viewer")
     ) {
         if (illust.type == "ugoira" && ugoiraRepository != null) {
@@ -215,6 +227,17 @@ fun FullScreenImageViewer(
                     )
                 }
 
+                IconButton(
+                    onClick = { bgMode = (bgMode + 1) % 3 },
+                    modifier = Modifier.testTag("fullscreen_bg_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Palette,
+                        contentDescription = "背景色を切替",
+                        tint = Color.White
+                    )
+                }
+
                 if (totalPages > 1) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -233,26 +256,69 @@ fun FullScreenImageViewer(
             }
         }
 
-        // Bottom Action Bar
+        // Bottom Action Bar + Quick Page Slider
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
+                if (totalPages > 1 && illust.type != "ugoira") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            text = "P.${pagerState.currentPage + 1}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Slider(
+                            value = pagerState.currentPage.toFloat(),
+                            onValueChange = { target ->
+                                val idx = target.toInt().coerceIn(0, totalPages - 1)
+                                if (idx != pagerState.currentPage) {
+                                    coroutineScope.launch { pagerState.scrollToPage(idx) }
+                                }
+                            },
+                            valueRange = 0f..(totalPages - 1).toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = PixivBlue,
+                                activeTrackColor = PixivBlue,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${totalPages}P",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
                 IconButton(onClick = onBookmarkToggle) {
                     Icon(
                         imageVector = if (illust.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -336,6 +402,7 @@ fun FullScreenImageViewer(
                         tint = Color.White
                     )
                 }
+            }
             }
         }
     }

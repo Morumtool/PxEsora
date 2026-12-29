@@ -68,9 +68,11 @@ import coil.annotation.ExperimentalCoilApi
 import com.example.data.backup.BackupManager
 import com.example.data.model.Author
 import com.example.data.model.FilterOptions
+import com.example.data.model.Illust
 import com.example.data.update.AppUpdateDownloader
 import com.example.data.update.DownloadUpdateState
 import com.example.data.update.UpdateInfo
+import com.example.ui.components.BookmarkTagDialog
 import com.example.ui.components.FilterBottomSheet
 import com.example.ui.components.FollowingDialog
 import com.example.ui.components.FrequencyWeightSheet
@@ -185,6 +187,7 @@ class MainActivity : ComponentActivity() {
                 val userFrequencyWeights by viewModel.userFrequencyWeights.collectAsStateWithLifecycle()
                 val userFrequencyWeightMap by viewModel.userFrequencyWeightMap.collectAsStateWithLifecycle()
                 val viewingHistory by viewModel.viewingHistory.collectAsStateWithLifecycle()
+                val visitedIllustIds by viewModel.visitedIllustIds.collectAsStateWithLifecycle()
                 val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
                 val localBookmarks by viewModel.localBookmarks.collectAsStateWithLifecycle()
                 val followedAuthorIds by viewModel.followedAuthorIds.collectAsStateWithLifecycle()
@@ -197,6 +200,7 @@ class MainActivity : ComponentActivity() {
                 var showFollowingDialog by remember { mutableStateOf(false) }
                 var showThemeCustomizer by remember { mutableStateOf(false) }
                 var frequencySheetAuthor by remember { mutableStateOf<Author?>(null) }
+                var bookmarkTagTargetIllust by remember { mutableStateOf<Illust?>(null) }
                 var ugoiraCacheSizeBytes by remember { mutableLongStateOf(0L) }
                 val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -474,7 +478,9 @@ class MainActivity : ComponentActivity() {
                                         availableUpdate = availableUpdate,
                                         onDownloadUpdate = { openUpdateDownload(it) },
                                         onDismissUpdateBanner = { viewModel.dismissUpdateForSession() },
-                                        onSkipUpdateVersion = { viewModel.skipUpdateVersion(it) }
+                                        onSkipUpdateVersion = { viewModel.skipUpdateVersion(it) },
+                                        visitedIllustIds = visitedIllustIds,
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
                                     )
                                 }
 
@@ -496,7 +502,9 @@ class MainActivity : ComponentActivity() {
                                         onDownload = { viewModel.downloadImage(it) },
                                         onMuteIllust = { viewModel.muteIllust(it) },
                                         onReduceAuthorFrequency = { frequencySheetAuthor = it },
-                                        onOpenAuthor = { viewModel.openAuthorDetail(it) }
+                                        onOpenAuthor = { viewModel.openAuthorDetail(it) },
+                                        visitedIllustIds = visitedIllustIds,
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
                                     )
                                 }
 
@@ -535,7 +543,9 @@ class MainActivity : ComponentActivity() {
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
                                         onMuteIllust = { viewModel.muteIllust(it) },
-                                        onReduceAuthorFrequency = { frequencySheetAuthor = it }
+                                        onReduceAuthorFrequency = { frequencySheetAuthor = it },
+                                        visitedIllustIds = visitedIllustIds,
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
                                     )
                                 }
 
@@ -568,7 +578,9 @@ class MainActivity : ComponentActivity() {
                                         onDownload = { viewModel.downloadImage(it) },
                                         onMuteIllust = { viewModel.muteIllust(it) },
                                         onReduceAuthorFrequency = { frequencySheetAuthor = it },
-                                        onOpenAuthor = { viewModel.openAuthorDetail(it) }
+                                        onOpenAuthor = { viewModel.openAuthorDetail(it) },
+                                        visitedIllustIds = visitedIllustIds,
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
                                     )
                                 }
 
@@ -683,7 +695,10 @@ class MainActivity : ComponentActivity() {
                                 onSelectIllust = { viewModel.openIllustDetail(it) },
                                 onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                 onDownload = { viewModel.downloadImage(it) },
-                                onNotify = { msg -> viewModel.showMessage(msg) }
+                                onNotify = { msg -> viewModel.showMessage(msg) },
+                                showVisitedBadge = appSettings.showVisitedBadge,
+                                visitedIllustIds = visitedIllustIds,
+                                onBookmarkWithTags = { bookmarkTagTargetIllust = it }
                             )
                         }
                     }
@@ -706,6 +721,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = { viewModel.closeIllustDetail() },
                                 onBookmarkToggle = { viewModel.toggleBookmark(illust) },
                                 onPrivateBookmark = { viewModel.addPrivateBookmark(illust) },
+                                onBookmarkWithTags = { bookmarkTagTargetIllust = illust },
                                 onFollowToggle = { viewModel.toggleFollowAuthor(illust.author.id) },
                                 onOpenAuthor = { author ->
                                     viewModel.closeIllustDetail()
@@ -900,6 +916,21 @@ class MainActivity : ComponentActivity() {
                         onOpenDownloadsFolder = { AppUpdateDownloader.openDownloadsFolder(this@MainActivity) },
                         onDismiss = { viewModel.resetDownloadUpdateState() }
                     )
+
+                    bookmarkTagTargetIllust?.let { target ->
+                        BookmarkTagDialog(
+                            illust = target,
+                            existingBookmarkTags = bookmarkTags,
+                            defaultPrivate = appSettings.defaultPrivateBookmark,
+                            onConfirm = { isPrivate, tags ->
+                                viewModel.bookmarkWithTags(target, isPrivate, tags)
+                            },
+                            onRemoveBookmark = {
+                                viewModel.removeBookmarkExplicit(target)
+                            },
+                            onDismiss = { bookmarkTagTargetIllust = null }
+                        )
+                    }
                 }
             }
         }

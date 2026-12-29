@@ -162,7 +162,8 @@ interface PixivApiService {
     suspend fun addBookmark(
         @Header("Authorization") authHeader: String,
         @Field("illust_id") illustId: Long,
-        @Field("restrict") restrict: String = "public"
+        @Field("restrict") restrict: String = "public",
+        @Field("tags[]") tags: List<String>? = null
     ): Response<Unit>
 
     @FormUrlEncoded

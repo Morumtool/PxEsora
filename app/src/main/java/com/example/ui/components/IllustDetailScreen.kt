@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,16 +16,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -41,12 +47,15 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
@@ -55,6 +64,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,10 +75,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,13 +126,16 @@ fun IllustDetailScreen(
     ugoiraRepository: UgoiraRepository? = null,
     authorFrequencyWeightPercent: Int = 100,
     onMuteIllust: ((Illust) -> Unit)? = null,
-    onUpdateAuthorWeight: ((Author, Int) -> Unit)? = null
+    onUpdateAuthorWeight: ((Author, Int) -> Unit)? = null,
+    onBookmarkWithTags: (() -> Unit)? = null
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val totalPages = if (illust.pages.isNotEmpty()) illust.pages.size else 1
     val pagerState = rememberPagerState(pageCount = { totalPages })
+    val thumbnailStripState = rememberLazyListState()
 
     var showMuteAuthorDialog by remember { mutableStateOf(false) }
     var showMuteIllustDialog by remember { mutableStateOf(false) }
@@ -125,11 +143,19 @@ fun IllustDetailScreen(
     var selectedTagToMute by remember { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showFullScreen by remember { mutableStateOf(false) }
+    var fullScreenInitialPage by remember { mutableIntStateOf(0) }
+    var isVerticalReaderMode by remember(illust.id) { mutableStateOf(illust.type == "manga" && totalPages > 1) }
+
+    LaunchedEffect(pagerState.currentPage, totalPages) {
+        if (totalPages > 1 && !isVerticalReaderMode) {
+            thumbnailStripState.animateScrollToItem(pagerState.currentPage.coerceIn(0, totalPages - 1))
+        }
+    }
 
     if (showFullScreen) {
         FullScreenImageViewer(
             illust = illust,
-            initialPage = pagerState.currentPage,
+            initialPage = fullScreenInitialPage,
             onClose = { showFullScreen = false },
             onBookmarkToggle = onBookmarkToggle,
             onDownloadPage = onDownload,
@@ -256,7 +282,10 @@ fun IllustDetailScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { showFullScreen = true },
+                        onClick = {
+                            fullScreenInitialPage = pagerState.currentPage
+                            showFullScreen = true
+                        },
                         modifier = Modifier.testTag("detail_fullscreen_button")
                     ) {
                         Icon(Icons.Default.Fullscreen, contentDescription = "全画面表示")
@@ -292,6 +321,16 @@ fun IllustDetailScreen(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
+                            if (onBookmarkWithTags != null) {
+                                DropdownMenuItem(
+                                    text = { Text("タグ・公開設定でブックマーク") },
+                                    leadingIcon = { Icon(Icons.Default.LocalOffer, contentDescription = null, tint = PixivPink) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onBookmarkWithTags()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("非公開でブックマーク") },
                                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = PixivPink) },
@@ -384,66 +423,229 @@ fun IllustDetailScreen(
                 }
             }
 
-            // Artwork Pager or live Ugoira Player
+            // Artwork Pager / Vertical Manga Reader / live Ugoira Player
             if (illust.type == "ugoira" && ugoiraRepository != null) {
                 UgoiraPlayer(
                     illust = illust,
                     ugoiraRepository = ugoiraRepository,
                     onMessage = { msg, _ -> onNotify(msg) },
                     showFullscreenButton = true,
-                    onOpenFullscreen = { showFullScreen = true }
+                    onOpenFullscreen = {
+                        fullScreenInitialPage = 0
+                        showFullScreen = true
+                    }
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(illust.aspectRatio.coerceIn(0.6f, 1.8f))
-                        .background(Color.Black)
-                        .clickable { showFullScreen = true }
-                ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize()
-                    ) { page ->
-                        val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
-                            when (imageQuality) {
-                                com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
-                                com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
-                                com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
+                if (totalPages > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !isVerticalReaderMode,
+                                onClick = { isVerticalReaderMode = false },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ViewCarousel, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("横ページ", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PixivBlue,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("reader_mode_horizontal_chip")
+                            )
+                            FilterChip(
+                                selected = isVerticalReaderMode,
+                                onClick = { isVerticalReaderMode = true },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ViewAgenda, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("縦読み (${totalPages}P)", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PixivBlue,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("reader_mode_vertical_chip")
+                            )
+                        }
+                        TextButton(
+                            onClick = onDownloadAll,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.LibraryAddCheck, contentDescription = null, modifier = Modifier.size(16.dp), tint = PixivBlue)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("全保存", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PixivBlue)
+                        }
+                    }
+                }
+
+                if (isVerticalReaderMode && totalPages > 1) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black)
+                    ) {
+                        for (page in 0 until totalPages) {
+                            val pageUrl = if (page < illust.pages.size) {
+                                when (imageQuality) {
+                                    com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
+                                    com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+                                    com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
+                                }
+                            } else {
+                                illust.largeUrl
                             }
-                        } else {
-                            when (imageQuality) {
-                                com.example.data.model.ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.largeUrl }
-                                com.example.data.model.ImageQuality.ORIGINAL -> illust.originalUrl.ifEmpty { illust.largeUrl }
-                                com.example.data.model.ImageQuality.LARGE -> illust.largeUrl
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        fullScreenInitialPage = page
+                                        showFullScreen = true
+                                    }
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(pageUrl)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "${illust.title} - ${page + 1}/$totalPages",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${page + 1} / $totalPages",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(pageUrl)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = illust.title,
-                            contentScale = ContentScale.Fit,
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(illust.aspectRatio.coerceIn(0.6f, 1.8f))
+                            .background(Color.Black)
+                            .clickable {
+                                fullScreenInitialPage = pagerState.currentPage
+                                showFullScreen = true
+                            }
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
                             modifier = Modifier.fillMaxSize()
-                        )
+                        ) { page ->
+                            val pageUrl = if (illust.pages.isNotEmpty() && page < illust.pages.size) {
+                                when (imageQuality) {
+                                    com.example.data.model.ImageQuality.MEDIUM -> illust.pages[page].mediumUrl.ifEmpty { illust.pages[page].largeUrl }
+                                    com.example.data.model.ImageQuality.ORIGINAL -> illust.pages[page].originalUrl.ifEmpty { illust.pages[page].largeUrl }
+                                    com.example.data.model.ImageQuality.LARGE -> illust.pages[page].largeUrl
+                                }
+                            } else {
+                                when (imageQuality) {
+                                    com.example.data.model.ImageQuality.MEDIUM -> illust.mediumUrl.ifEmpty { illust.largeUrl }
+                                    com.example.data.model.ImageQuality.ORIGINAL -> illust.originalUrl.ifEmpty { illust.largeUrl }
+                                    com.example.data.model.ImageQuality.LARGE -> illust.largeUrl
+                                }
+                            }
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(pageUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = illust.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        if (totalPages > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1} / $totalPages",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
 
-                    if (totalPages > 1) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.7f),
+                    if (totalPages > 1 && illust.pages.isNotEmpty()) {
+                        LazyRow(
+                            state = thumbnailStripState,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(10.dp)
+                                .fillMaxWidth()
+                                .testTag("page_thumbnail_strip")
                         ) {
-                            Text(
-                                text = "${pagerState.currentPage + 1} / $totalPages",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            itemsIndexed(illust.pages) { idx, page ->
+                                val isSelected = pagerState.currentPage == idx
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) PixivBlue else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(idx)
+                                            }
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = page.mediumUrl.ifEmpty { page.largeUrl },
+                                        contentDescription = "ページ ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = if (isSelected) PixivBlue else Color.Black.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(bottomStart = 6.dp),
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -541,7 +743,10 @@ fun IllustDetailScreen(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onBookmarkToggle)
+                            .combinedClickable(
+                                onClick = onBookmarkToggle,
+                                onLongClick = { onBookmarkWithTags?.invoke() }
+                            )
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("detail_bookmark_button")
                     ) {

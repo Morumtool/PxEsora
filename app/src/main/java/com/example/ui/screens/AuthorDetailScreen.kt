@@ -139,7 +139,10 @@ fun AuthorDetailScreen(
     onSelectIllust: (Illust) -> Unit,
     onBookmarkToggle: (Illust) -> Unit,
     onDownload: (Illust) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    showVisitedBadge: Boolean = true,
+    visitedIllustIds: Set<Long> = emptySet(),
+    onBookmarkWithTags: ((Illust) -> Unit)? = null
 ) {
     BackHandler { onBack() }
 
@@ -638,8 +641,10 @@ fun AuthorDetailScreen(
                         items(illusts, key = { it.id }) { illust ->
                             IllustCard(
                                 illust = illust,
+                                isVisited = showVisitedBadge && visitedIllustIds.contains(illust.id),
                                 onClick = { onSelectIllust(illust) },
                                 onBookmarkToggle = { onBookmarkToggle(illust) },
+                                onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
                                 onMuteAuthor = { onMuteAuthor(illust.author) },
                                 onMuteIllust = { onMuteIllust(illust) },
                                 onReduceAuthorFrequency = { showWeightSheet = true },

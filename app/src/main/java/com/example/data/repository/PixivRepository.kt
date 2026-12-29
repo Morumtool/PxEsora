@@ -60,6 +60,7 @@ private data class PendingBookmarkOp(
     val illustId: Long,
     val add: Boolean,
     val restrict: String,
+    val tags: List<String> = emptyList(),
     val attempts: Int = 0
 )
 
@@ -144,7 +145,8 @@ class PixivRepository(
                             PixivNetworkClient.apiService.addBookmark(
                                 authHeader = authHeader,
                                 illustId = op.illustId,
-                                restrict = op.restrict
+                                restrict = op.restrict,
+                                tags = op.tags.takeIf { it.isNotEmpty() }
                             )
                         } else {
                             PixivNetworkClient.apiService.deleteBookmark(
@@ -184,9 +186,19 @@ class PixivRepository(
         }
     }
 
-    private fun enqueueBookmarkSync(illustId: Long, add: Boolean, restrict: String) {
+    private fun enqueueBookmarkSync(
+        illustId: Long,
+        add: Boolean,
+        restrict: String,
+        tags: List<String> = emptyList()
+    ) {
         if (!authManager.isUserLoggedIn()) return
-        pendingBookmarks[illustId] = PendingBookmarkOp(illustId = illustId, add = add, restrict = restrict)
+        pendingBookmarks[illustId] = PendingBookmarkOp(
+            illustId = illustId,
+            add = add,
+            restrict = restrict,
+            tags = tags
+        )
         _bookmarkQueueCount.value = pendingBookmarks.size
         bookmarkTrigger.trySend(Unit)
     }
@@ -1245,6 +1257,40 @@ class PixivRepository(
         )
         enqueueBookmarkSync(illust.id, add = true, restrict = "private")
         true
+    }
+
+    suspend fun addBookmarkWithTags(
+        illust: Illust,
+        isPrivate: Boolean,
+        tags: List<String>
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10)
+        val primaryTag = cleanTags.firstOrNull() ?: if (isPrivate) "非公開" else "お気に入り"
+        bookmarkDao.insertBookmark(
+            LocalBookmarkEntity(
+                illustId = illust.id,
+                title = illust.title,
+                authorId = illust.author.id,
+                authorName = illust.author.name,
+                thumbnailUrl = illust.mediumUrl,
+                totalBookmarks = illust.totalBookmarks,
+                collectionTag = primaryTag,
+                isPrivate = isPrivate
+            )
+        )
+        enqueueBookmarkSync(
+            illustId = illust.id,
+            add = true,
+            restrict = if (isPrivate) "private" else "public",
+            tags = cleanTags
+        )
+        true
+    }
+
+    suspend fun removeBookmark(illust: Illust): Boolean = withContext(Dispatchers.IO) {
+        bookmarkDao.removeBookmark(illust.id)
+        enqueueBookmarkSync(illust.id, add = false, restrict = "public")
+        false
     }
 
     // --- Search History ---

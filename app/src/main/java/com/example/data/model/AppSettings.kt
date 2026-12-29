@@ -61,7 +61,8 @@ data class AppSettings(
     val autoUpdateCheckEnabled: Boolean = true,
     val updateCheckIntervalHours: Int = 24,
     val lastUpdateCheckAt: Long = 0L,
-    val dismissedVersionTag: String = ""
+    val dismissedVersionTag: String = "",
+    val showVisitedBadge: Boolean = true
 )
 
 data class TrendingTag(

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,6 +85,8 @@ fun IllustCard(
     showMetadata: Boolean = true,
     imageQuality: ImageQuality = ImageQuality.LARGE,
     hapticEnabled: Boolean = true,
+    isVisited: Boolean = false,
+    onBookmarkWithTags: (() -> Unit)? = null,
     onMuteIllust: (() -> Unit)? = null,
     onReduceAuthorFrequency: (() -> Unit)? = null,
     onOpenAuthor: (() -> Unit)? = null
@@ -271,6 +275,35 @@ fun IllustCard(
                         }
                     }
                 }
+
+                if (isVisited) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = "既読",
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "既読",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
             }
 
             // Bottom Section: Title, Author and 1-Tap Bookmark Action
@@ -353,6 +386,18 @@ fun IllustCard(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
+                                if (onBookmarkWithTags != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("タグ・公開設定でブックマーク") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.LocalOffer, contentDescription = null, tint = PixivPink)
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onBookmarkWithTags()
+                                        }
+                                    )
+                                }
                                 if (onOpenAuthor != null) {
                                     DropdownMenuItem(
                                         text = { Text("作者ページを開く") },

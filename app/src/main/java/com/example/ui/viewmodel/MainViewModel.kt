@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -330,6 +331,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val viewingHistory: StateFlow<List<ViewingHistoryEntity>> = repository.viewingHistory
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val visitedIllustIds: StateFlow<Set<Long>> = repository.viewingHistory
+        .map { list -> list.map { it.illustId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
 
     val searchHistory: StateFlow<List<SearchHistoryEntity>> = repository.searchHistory
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -1715,6 +1720,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateBookmarkStateEverywhere(illust.id, true)
             if (_appSettings.value.bookmarkToastMode == BookmarkToastMode.LATEST_ONLY) {
                 emitMessage("非公開ブックマークに追加しました", replacePrevious = true)
+            }
+        }
+    }
+
+    fun bookmarkWithTags(illust: Illust, isPrivate: Boolean, tags: List<String>) {
+        viewModelScope.launch {
+            val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10)
+            repository.addBookmarkWithTags(illust, isPrivate, cleanTags)
+            updateBookmarkStateEverywhere(illust.id, true)
+            if (cleanTags.isNotEmpty()) {
+                loadBookmarkTags()
+            }
+            if (_appSettings.value.bookmarkToastMode != BookmarkToastMode.OFF) {
+                val scopeLabel = if (isPrivate) "非公開" else "公開"
+                val tagSuffix = if (cleanTags.isNotEmpty()) "・タグ${cleanTags.size}件" else ""
+                emitMessage("ブックマークを更新しました（$scopeLabel$tagSuffix）", replacePrevious = true)
+            }
+        }
+    }
+
+    fun removeBookmarkExplicit(illust: Illust) {
+        viewModelScope.launch {
+            repository.removeBookmark(illust)
+            updateBookmarkStateEverywhere(illust.id, false)
+            if (_appSettings.value.bookmarkToastMode == BookmarkToastMode.LATEST_ONLY) {
+                emitMessage("ブックマークを解除しました", replacePrevious = true)
             }
         }
     }

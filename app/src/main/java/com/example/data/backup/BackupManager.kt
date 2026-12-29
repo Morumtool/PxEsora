@@ -110,6 +110,7 @@ object BackupManager {
                     put("githubRepo", appSettings.githubRepo)
                     put("autoUpdateCheckEnabled", appSettings.autoUpdateCheckEnabled)
                     put("updateCheckIntervalHours", appSettings.updateCheckIntervalHours)
+                    put("showVisitedBadge", appSettings.showVisitedBadge)
                 })
 
                 put("themeConfig", themeConfig.toJsonObject())
@@ -247,7 +248,8 @@ object BackupManager {
                     autoUpdateCheckEnabled = s.optBoolean("autoUpdateCheckEnabled", currentSettings.autoUpdateCheckEnabled),
                     updateCheckIntervalHours = s.optInt("updateCheckIntervalHours", currentSettings.updateCheckIntervalHours),
                     lastUpdateCheckAt = currentSettings.lastUpdateCheckAt,
-                    dismissedVersionTag = currentSettings.dismissedVersionTag
+                    dismissedVersionTag = currentSettings.dismissedVersionTag,
+                    showVisitedBadge = s.optBoolean("showVisitedBadge", currentSettings.showVisitedBadge)
                 )
             } ?: currentSettings
 

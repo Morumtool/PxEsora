@@ -643,6 +643,14 @@ fun ProfileScreen(
             )
             SettingDivider()
             SettingSwitchRow(
+                icon = Icons.Default.History,
+                title = "閲覧済み作品に「既読」マークを表示",
+                subtitle = "閲覧履歴にある作品のカード左下に既読バッジを表示します",
+                checked = appSettings.showVisitedBadge,
+                onCheckedChange = { onUpdateSettings(appSettings.copy(showVisitedBadge = it)) }
+            )
+            SettingDivider()
+            SettingSwitchRow(
                 icon = Icons.Default.Vibration,
                 title = "操作時のバイブレーション",
                 subtitle = "ブクマ・長押し時に軽い触覚フィードバックを返します",

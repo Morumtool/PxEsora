@@ -101,7 +101,9 @@ fun HomeScreen(
     availableUpdate: UpdateInfo? = null,
     onDownloadUpdate: (UpdateInfo) -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
-    onSkipUpdateVersion: (String) -> Unit = {}
+    onSkipUpdateVersion: (String) -> Unit = {},
+    visitedIllustIds: Set<Long> = emptySet(),
+    onBookmarkWithTags: ((Illust) -> Unit)? = null
 ) {
     val gridState = rememberLazyStaggeredGridState()
 
@@ -336,8 +338,10 @@ fun HomeScreen(
                             showMetadata = appSettings.showCardMetadata,
                             imageQuality = appSettings.imageQuality,
                             hapticEnabled = appSettings.hapticFeedback,
+                            isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
                             onClick = { onSelectIllust(illust) },
                             onBookmarkToggle = { onBookmarkToggle(illust) },
+                            onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
                             onMuteAuthor = { onMuteAuthor(illust.author) },
                             onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
                             onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },

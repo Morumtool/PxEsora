@@ -66,6 +66,7 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
     private val KEY_DISMISSED_VERSION_TAG = stringPreferencesKey("dismissed_version_tag")
     private val KEY_THEME_CONFIG = stringPreferencesKey("theme_config_json")
+    private val KEY_SHOW_VISITED_BADGE = booleanPreferencesKey("show_visited_badge")
 
     suspend fun loadFilterOptions(): FilterOptions {
         val prefs = context.settingsDataStore.data.first()
@@ -123,7 +124,8 @@ class AppPreferencesManager(private val context: Context) {
             autoUpdateCheckEnabled = prefs[KEY_AUTO_UPDATE_CHECK] ?: true,
             updateCheckIntervalHours = prefs[KEY_UPDATE_INTERVAL_HOURS] ?: 24,
             lastUpdateCheckAt = prefs[KEY_LAST_UPDATE_CHECK_AT] ?: 0L,
-            dismissedVersionTag = prefs[KEY_DISMISSED_VERSION_TAG] ?: ""
+            dismissedVersionTag = prefs[KEY_DISMISSED_VERSION_TAG] ?: "",
+            showVisitedBadge = prefs[KEY_SHOW_VISITED_BADGE] ?: true
         )
     }
 
@@ -148,6 +150,7 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_UPDATE_INTERVAL_HOURS] = settings.updateCheckIntervalHours
             prefs[KEY_LAST_UPDATE_CHECK_AT] = settings.lastUpdateCheckAt
             prefs[KEY_DISMISSED_VERSION_TAG] = settings.dismissedVersionTag
+            prefs[KEY_SHOW_VISITED_BADGE] = settings.showVisitedBadge
         }
     }
 

@@ -134,7 +134,9 @@ fun SearchScreen(
     onMuteAuthor: (Author) -> Unit,
     onDownload: (Illust) -> Unit,
     onMuteIllust: ((Illust) -> Unit)? = null,
-    onReduceAuthorFrequency: ((Author) -> Unit)? = null
+    onReduceAuthorFrequency: ((Author) -> Unit)? = null,
+    visitedIllustIds: Set<Long> = emptySet(),
+    onBookmarkWithTags: ((Illust) -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     val gridState = rememberLazyStaggeredGridState()
@@ -620,8 +622,10 @@ fun SearchScreen(
                                 showMetadata = appSettings.showCardMetadata,
                                 imageQuality = appSettings.imageQuality,
                                 hapticEnabled = appSettings.hapticFeedback,
+                                isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
                                 onClick = { onSelectIllust(illust) },
                                 onBookmarkToggle = { onBookmarkToggle(illust) },
+                                onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
                                 onMuteAuthor = { onMuteAuthor(illust.author) },
                                 onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
                                 onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
