@@ -70,6 +70,20 @@ data class PagedResult(
     val isDemo: Boolean = false
 )
 
+data class IllustComment(
+    val id: Long,
+    val comment: String,
+    val date: String,
+    val author: Author,
+    val stampUrl: String? = null,
+    val hasReplies: Boolean = false
+)
+
+data class PagedCommentsResult(
+    val comments: List<IllustComment>,
+    val nextUrl: String? = null
+)
+
 enum class RankingMode(val key: String, val displayName: String) {
     DAY("day", "デイリー"),
     WEEK("week", "ウィークリー"),

@@ -111,6 +111,18 @@ interface PixivApiService {
         @Query("illust_id") illustId: Long
     ): Response<PixivIllustDetailResponse>
 
+    @GET("v3/illust/comments")
+    suspend fun getIllustComments(
+        @Header("Authorization") authHeader: String,
+        @Query("illust_id") illustId: Long
+    ): Response<PixivCommentsResponse>
+
+    @GET
+    suspend fun getNextCommentsPage(
+        @Header("Authorization") authHeader: String,
+        @Url nextUrl: String
+    ): Response<PixivCommentsResponse>
+
     @GET("v1/ugoira/metadata")
     suspend fun getUgoiraMetadata(
         @Header("Authorization") authHeader: String,

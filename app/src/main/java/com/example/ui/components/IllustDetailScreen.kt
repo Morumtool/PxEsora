@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -69,6 +72,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -97,6 +101,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.Author
 import com.example.data.model.Illust
+import com.example.data.model.IllustComment
 import com.example.data.ugoira.UgoiraRepository
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
@@ -127,7 +132,15 @@ fun IllustDetailScreen(
     authorFrequencyWeightPercent: Int = 100,
     onMuteIllust: ((Illust) -> Unit)? = null,
     onUpdateAuthorWeight: ((Author, Int) -> Unit)? = null,
-    onBookmarkWithTags: (() -> Unit)? = null
+    onBookmarkWithTags: (() -> Unit)? = null,
+    comments: List<IllustComment> = emptyList(),
+    isLoadingComments: Boolean = false,
+    commentsHasMore: Boolean = false,
+    onLoadMoreComments: () -> Unit = {},
+    canNavigatePrev: Boolean = false,
+    canNavigateNext: Boolean = false,
+    onNavigatePrev: () -> Unit = {},
+    onNavigateNext: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -276,8 +289,32 @@ fun IllustDetailScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                    }
+                    if (canNavigatePrev || canNavigateNext) {
+                        IconButton(
+                            onClick = onNavigatePrev,
+                            enabled = canNavigatePrev,
+                            modifier = Modifier.testTag("detail_prev_illust_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "前の作品"
+                            )
+                        }
+                        IconButton(
+                            onClick = onNavigateNext,
+                            enabled = canNavigateNext,
+                            modifier = Modifier.testTag("detail_next_illust_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "次の作品"
+                            )
+                        }
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -879,6 +916,125 @@ fun IllustDetailScreen(
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // Comments Section (コメント)
+                Text(
+                    text = if (comments.isNotEmpty()) {
+                        "コメント (${comments.size}${if (commentsHasMore) "+" else ""})"
+                    } else {
+                        "コメント"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (isLoadingComments && comments.isEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = PixivBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "コメントを読み込み中...",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (comments.isEmpty()) {
+                    Text(
+                        text = "コメントはまだありません",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        comments.forEach { commentItem ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = commentItem.author.avatarUrl,
+                                        contentDescription = commentItem.author.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onOpenAuthor(commentItem.author) }
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = commentItem.author.name,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable { onOpenAuthor(commentItem.author) }
+                                            )
+                                            if (commentItem.date.length >= 10) {
+                                                Text(
+                                                    text = commentItem.date.substring(0, 10),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (commentItem.comment.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = commentItem.comment,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp
+                                            )
+                                        }
+                                        if (!commentItem.stampUrl.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            AsyncImage(
+                                                model = commentItem.stampUrl,
+                                                contentDescription = "スタンプ",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(72.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (commentsHasMore) {
+                            OutlinedButton(
+                                onClick = onLoadMoreComments,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("detail_load_more_comments_button")
+                            ) {
+                                Text("コメントをもっと見る", fontSize = 12.sp)
+                            }
                         }
                     }
                 }

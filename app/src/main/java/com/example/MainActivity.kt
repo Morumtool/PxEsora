@@ -163,8 +163,13 @@ class MainActivity : ComponentActivity() {
                 val followingUsers by viewModel.followingUsers.collectAsStateWithLifecycle()
                 val isLoadingFollowing by viewModel.isLoadingFollowing.collectAsStateWithLifecycle()
                 val accountStats by viewModel.accountStats.collectAsStateWithLifecycle()
+                val selectedRankingDate by viewModel.selectedRankingDate.collectAsStateWithLifecycle()
                 val selectedIllust by viewModel.selectedIllust.collectAsStateWithLifecycle()
+                val detailBrowseQueue by viewModel.detailBrowseQueue.collectAsStateWithLifecycle()
                 val relatedIllusts by viewModel.relatedIllusts.collectAsStateWithLifecycle()
+                val illustComments by viewModel.illustComments.collectAsStateWithLifecycle()
+                val isLoadingComments by viewModel.isLoadingComments.collectAsStateWithLifecycle()
+                val commentsHasMore by viewModel.commentsHasMore.collectAsStateWithLifecycle()
                 val selectedAuthor by viewModel.selectedAuthor.collectAsStateWithLifecycle()
                 val authorIllusts by viewModel.authorIllusts.collectAsStateWithLifecycle()
                 val authorLoadedCount by viewModel.authorLoadedCount.collectAsStateWithLifecycle()
@@ -467,7 +472,7 @@ class MainActivity : ComponentActivity() {
                                         onRandomIllust = { viewModel.openRandomIllust() },
                                         onRefresh = { viewModel.loadHome() },
                                         onLoadMore = { viewModel.loadMoreHome() },
-                                        onSelectIllust = { viewModel.openIllustDetail(it) },
+                                        onSelectIllust = { viewModel.openIllustDetail(it, sourceList = homeIllusts) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
@@ -496,7 +501,7 @@ class MainActivity : ComponentActivity() {
                                         onRefresh = { viewModel.loadRankings() },
                                         onLoadMore = { viewModel.loadMoreRankings() },
                                         onOpenFilter = { showFilterSheet = true },
-                                        onSelectIllust = { viewModel.openIllustDetail(it) },
+                                        onSelectIllust = { viewModel.openIllustDetail(it, sourceList = rankingIllusts) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
@@ -504,7 +509,10 @@ class MainActivity : ComponentActivity() {
                                         onReduceAuthorFrequency = { frequencySheetAuthor = it },
                                         onOpenAuthor = { viewModel.openAuthorDetail(it) },
                                         visitedIllustIds = visitedIllustIds,
-                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it },
+                                        selectedDate = selectedRankingDate,
+                                        onSelectDate = { viewModel.setRankingDate(it) },
+                                        onShiftDate = { viewModel.shiftRankingDate(it) }
                                     )
                                 }
 
@@ -536,7 +544,7 @@ class MainActivity : ComponentActivity() {
                                         onClearHistory = { viewModel.clearSearchHistory() },
                                         onOpenFilter = { showFilterSheet = true },
                                         onUpdateFilter = { viewModel.updateFilter(it) },
-                                        onSelectIllust = { viewModel.openIllustDetail(it) },
+                                        onSelectIllust = { viewModel.openIllustDetail(it, sourceList = searchIllusts) },
                                         onOpenAuthor = { viewModel.openAuthorDetail(it) },
                                         onFollowToggle = { viewModel.toggleFollowAuthor(it) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
@@ -572,7 +580,7 @@ class MainActivity : ComponentActivity() {
                                             viewModel.loadBookmarkTags()
                                         },
                                         onLoadMore = { viewModel.loadMoreBookmarks() },
-                                        onSelectIllust = { viewModel.openIllustDetail(it) },
+                                        onSelectIllust = { viewModel.openIllustDetail(it, sourceList = cloudBookmarks) },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
@@ -692,7 +700,7 @@ class MainActivity : ComponentActivity() {
                                 onLoadMore = { viewModel.loadMoreAuthorIllusts() },
                                 onDeepLoadMore = { viewModel.deepLoadAuthorIllusts() },
                                 onRandomPick = { viewModel.openAuthorRandomIllust() },
-                                onSelectIllust = { viewModel.openIllustDetail(it) },
+                                onSelectIllust = { viewModel.openIllustDetail(it, sourceList = authorIllusts) },
                                 onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                 onDownload = { viewModel.downloadImage(it) },
                                 onNotify = { msg -> viewModel.showMessage(msg) },
@@ -709,6 +717,7 @@ class MainActivity : ComponentActivity() {
                         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                     ) {
                         selectedIllust?.let { illust ->
+                            val queueIndex = detailBrowseQueue.indexOfFirst { it.id == illust.id }
                             IllustDetailScreen(
                                 illust = illust,
                                 isFollowed = followedAuthorIds.contains(illust.author.id),
@@ -740,7 +749,15 @@ class MainActivity : ComponentActivity() {
                                 onDownloadAll = { viewModel.downloadAllPages(illust) },
                                 onSetWallpaper = { pageIndex -> viewModel.setWallpaper(illust, pageIndex) },
                                 onOpenRelated = { viewModel.openIllustDetail(it) },
-                                onNotify = { msg -> viewModel.showMessage(msg) }
+                                onNotify = { msg -> viewModel.showMessage(msg) },
+                                comments = illustComments,
+                                isLoadingComments = isLoadingComments,
+                                commentsHasMore = commentsHasMore,
+                                onLoadMoreComments = { viewModel.loadMoreIllustComments() },
+                                canNavigatePrev = queueIndex > 0,
+                                canNavigateNext = queueIndex >= 0 && queueIndex < detailBrowseQueue.lastIndex,
+                                onNavigatePrev = { viewModel.navigateDetailRelative(-1) },
+                                onNavigateNext = { viewModel.navigateDetailRelative(1) }
                             )
                         }
                     }

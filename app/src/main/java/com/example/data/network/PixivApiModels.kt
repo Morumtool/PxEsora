@@ -275,3 +275,24 @@ data class PixivUgoiraFrameDto(
     @Json(name = "file") val file: String,
     @Json(name = "delay") val delay: Int = 60
 )
+
+@JsonClass(generateAdapter = true)
+data class PixivCommentsResponse(
+    @Json(name = "comments") val comments: List<PixivCommentDto> = emptyList(),
+    @Json(name = "next_url") val nextUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PixivCommentDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "comment") val comment: String = "",
+    @Json(name = "date") val date: String = "",
+    @Json(name = "user") val user: PixivUserDto,
+    @Json(name = "stamp") val stamp: PixivStampDto? = null,
+    @Json(name = "has_replies") val hasReplies: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class PixivStampDto(
+    @Json(name = "stamp_url") val stampUrl: String? = null
+)

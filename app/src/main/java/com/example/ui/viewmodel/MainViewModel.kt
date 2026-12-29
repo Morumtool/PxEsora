@@ -23,6 +23,7 @@ import com.example.data.model.BookmarkTagItem
 import com.example.data.model.BookmarkToastMode
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
+import com.example.data.model.IllustComment
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PixivUser
 import com.example.data.model.RankingMode
@@ -60,6 +61,10 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 enum class AppTab(val label: String) {
     HOME("ホーム"),
@@ -126,9 +131,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var downloadUpdateJob: Job? = null
 
-    // Ranking Mode
+    // Ranking Mode & Optional Historical Date (yyyy-MM-dd)
     private val _rankingMode = MutableStateFlow(RankingMode.DAY)
     val rankingMode: StateFlow<RankingMode> = _rankingMode.asStateFlow()
+
+    private val _selectedRankingDate = MutableStateFlow<String?>(null)
+    val selectedRankingDate: StateFlow<String?> = _selectedRankingDate.asStateFlow()
 
     // Bookmark Tab Mode & Filters
     private val _bookmarkMode = MutableStateFlow(BookmarkTabMode.PUBLIC)
@@ -251,8 +259,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedIllust = MutableStateFlow<Illust?>(null)
     val selectedIllust: StateFlow<Illust?> = _selectedIllust.asStateFlow()
 
+    private val _detailBrowseQueue = MutableStateFlow<List<Illust>>(emptyList())
+    val detailBrowseQueue: StateFlow<List<Illust>> = _detailBrowseQueue.asStateFlow()
+
     private val _relatedIllusts = MutableStateFlow<List<Illust>>(emptyList())
     val relatedIllusts: StateFlow<List<Illust>> = _relatedIllusts.asStateFlow()
+
+    private val _illustComments = MutableStateFlow<List<IllustComment>>(emptyList())
+    val illustComments: StateFlow<List<IllustComment>> = _illustComments.asStateFlow()
+
+    private val _isLoadingComments = MutableStateFlow(false)
+    val isLoadingComments: StateFlow<Boolean> = _isLoadingComments.asStateFlow()
+
+    private val _commentsHasMore = MutableStateFlow(false)
+    val commentsHasMore: StateFlow<Boolean> = _commentsHasMore.asStateFlow()
+
+    private var commentsNextUrl: String? = null
+    private var isLoadingMoreComments = false
 
     private val _selectedAuthor = MutableStateFlow<Author?>(null)
     val selectedAuthor: StateFlow<Author?> = _selectedAuthor.asStateFlow()
@@ -503,6 +526,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setRankingMode(mode: RankingMode) {
         _rankingMode.value = mode
         loadRankings()
+    }
+
+    fun setRankingDate(date: String?) {
+        val normalized = date?.trim()?.takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
+        _selectedRankingDate.value = normalized
+        loadRankings()
+    }
+
+    fun shiftRankingDate(days: Int) {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Tokyo")
+        }
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Tokyo"))
+        val current = _selectedRankingDate.value
+        if (current != null) {
+            runCatching { fmt.parse(current) }.getOrNull()?.let { cal.time = it }
+        }
+        cal.add(Calendar.DAY_OF_MONTH, days)
+
+        val todayStr = fmt.format(Calendar.getInstance(TimeZone.getTimeZone("Asia/Tokyo")).time)
+        val nextStr = fmt.format(cal.time)
+        when {
+            nextStr >= todayStr -> setRankingDate(null)
+            nextStr < "2007-09-13" -> setRankingDate("2007-09-13")
+            else -> setRankingDate(nextStr)
+        }
     }
 
     fun setBookmarkMode(mode: BookmarkTabMode) {
@@ -879,7 +928,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoadingRanking.value = true
             try {
-                val result = repository.getRankings(_rankingMode.value, _filterOptions.value, frequencySeed = frequencySeed)
+                val result = repository.getRankings(
+                    mode = _rankingMode.value,
+                    filter = _filterOptions.value,
+                    date = _selectedRankingDate.value,
+                    frequencySeed = frequencySeed
+                )
                 cacheIllusts(result.illusts)
                 rankingNextUrl = result.nextUrl
                 _rankingIsDemo.value = result.isDemo
@@ -898,7 +952,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isLoadingMoreRanking = true
             try {
-                val result = repository.getRankings(_rankingMode.value, _filterOptions.value, nextUrl = next, frequencySeed = frequencySeed)
+                val result = repository.getRankings(
+                    mode = _rankingMode.value,
+                    filter = _filterOptions.value,
+                    date = _selectedRankingDate.value,
+                    nextUrl = next,
+                    frequencySeed = frequencySeed
+                )
                 cacheIllusts(result.illusts)
                 rankingNextUrl = result.nextUrl
                 val existingIds = _rankingIllusts.value.map { it.id }.toSet()
@@ -1245,19 +1305,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Illust & Author Detail ---
-    fun openIllustDetail(illust: Illust) {
+    fun openIllustDetail(illust: Illust, sourceList: List<Illust>? = null) {
         illustCache[illust.id] = illust
         _selectedIllust.value = illust
+        if (sourceList != null) {
+            _detailBrowseQueue.value = sourceList.distinctBy { it.id }
+        } else if (_detailBrowseQueue.value.none { it.id == illust.id }) {
+            _detailBrowseQueue.value = emptyList()
+        }
+        _relatedIllusts.value = emptyList()
+        _illustComments.value = emptyList()
+        commentsNextUrl = null
+        _commentsHasMore.value = false
+        _isLoadingComments.value = true
+
+        val targetId = illust.id
         viewModelScope.launch {
             repository.recordHistory(illust)
-            val related = repository.getRelatedIllusts(illust.id, _filterOptions.value)
+            val related = repository.getRelatedIllusts(targetId, _filterOptions.value)
             cacheIllusts(related)
-            _relatedIllusts.value = related
+            if (_selectedIllust.value?.id == targetId) {
+                _relatedIllusts.value = related
+            }
         }
+        viewModelScope.launch {
+            try {
+                val commentsRes = repository.getIllustComments(targetId)
+                if (_selectedIllust.value?.id == targetId) {
+                    _illustComments.value = commentsRes.comments
+                    commentsNextUrl = commentsRes.nextUrl
+                    _commentsHasMore.value = !commentsRes.nextUrl.isNullOrEmpty()
+                }
+            } finally {
+                if (_selectedIllust.value?.id == targetId) {
+                    _isLoadingComments.value = false
+                }
+            }
+        }
+    }
+
+    fun loadMoreIllustComments() {
+        val illustId = _selectedIllust.value?.id ?: return
+        val next = commentsNextUrl ?: return
+        if (isLoadingMoreComments || _isLoadingComments.value) return
+        viewModelScope.launch {
+            isLoadingMoreComments = true
+            try {
+                val res = repository.getIllustComments(illustId, nextUrl = next)
+                if (_selectedIllust.value?.id == illustId) {
+                    val seen = _illustComments.value.map { it.id }.toSet()
+                    _illustComments.value = _illustComments.value + res.comments.filterNot { seen.contains(it.id) }
+                    commentsNextUrl = res.nextUrl
+                    _commentsHasMore.value = !res.nextUrl.isNullOrEmpty()
+                }
+            } finally {
+                isLoadingMoreComments = false
+            }
+        }
+    }
+
+    fun navigateDetailRelative(delta: Int) {
+        val queue = _detailBrowseQueue.value
+        val currentId = _selectedIllust.value?.id ?: return
+        val idx = queue.indexOfFirst { it.id == currentId }
+        if (idx < 0) return
+        val target = queue.getOrNull(idx + delta) ?: return
+        openIllustDetail(target, sourceList = queue)
     }
 
     fun closeIllustDetail() {
         _selectedIllust.value = null
+        _detailBrowseQueue.value = emptyList()
+        _illustComments.value = emptyList()
+        commentsNextUrl = null
+        _commentsHasMore.value = false
     }
 
     fun openAuthorDetail(author: Author) {
@@ -1757,6 +1878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchIllusts.value = _searchIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _authorIllusts.value = _authorIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _authorRawIllusts.value = _authorRawIllusts.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
+        _detailBrowseQueue.value = _detailBrowseQueue.value.map { if (it.id == id) it.copy(isBookmarked = bookmarked) else it }
         _cloudBookmarks.value = if (bookmarked) {
             _cloudBookmarks.value.map { if (it.id == id) it.copy(isBookmarked = true) else it }
         } else {

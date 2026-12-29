@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,28 +21,42 @@ import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +71,10 @@ import com.example.ui.components.IllustCard
 import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,9 +97,13 @@ fun RankingScreen(
     onReduceAuthorFrequency: ((Author) -> Unit)? = null,
     onOpenAuthor: ((Author) -> Unit)? = null,
     visitedIllustIds: Set<Long> = emptySet(),
-    onBookmarkWithTags: ((Illust) -> Unit)? = null
+    onBookmarkWithTags: ((Illust) -> Unit)? = null,
+    selectedDate: String? = null,
+    onSelectDate: (String?) -> Unit = {},
+    onShiftDate: (Int) -> Unit = {}
 ) {
     val gridState = rememberLazyStaggeredGridState()
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -115,8 +139,9 @@ fun RankingScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
+                    val dateSuffix = selectedDate?.let { " • ${it.replace("-", "/")}" } ?: ""
                     Text(
-                        text = if (isDemo) "${selectedMode.displayName}（下に引いて再読込）" else selectedMode.displayName,
+                        text = if (isDemo) "${selectedMode.displayName}${dateSuffix}（下に引いて再読込）" else "${selectedMode.displayName}$dateSuffix",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -168,7 +193,140 @@ fun RankingScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        // Historical Ranking Date Bar (タイムマシン)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+        ) {
+            IconButton(
+                onClick = { onShiftDate(-1) },
+                modifier = Modifier.testTag("ranking_prev_day_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "前日のランキング"
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (selectedDate != null) PixivBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { showDatePicker = true }
+                    .testTag("ranking_date_picker_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = if (selectedDate != null) PixivBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = selectedDate?.replace("-", "/") ?: "最新ランキング (日付指定)",
+                        fontSize = 12.sp,
+                        fontWeight = if (selectedDate != null) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selectedDate != null) PixivBlue else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (selectedDate != null) {
+                IconButton(
+                    onClick = { onSelectDate(null) },
+                    modifier = Modifier.testTag("ranking_reset_date_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "最新に戻す",
+                        tint = PixivBlue
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = { onShiftDate(1) },
+                enabled = selectedDate != null,
+                modifier = Modifier.testTag("ranking_next_day_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "翌日のランキング"
+                )
+            }
+        }
+
+        if (showDatePicker) {
+            val utcFmt = remember {
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+            }
+            val initialMillis = remember(selectedDate) {
+                selectedDate?.let { runCatching { utcFmt.parse(it)?.time }.getOrNull() }
+                    ?: System.currentTimeMillis()
+            }
+            val maxSelectableMillis = remember { System.currentTimeMillis() }
+            val datePickerState = rememberDatePickerState(
+                initialSelectedDateMillis = initialMillis,
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                        // Pixiv launch date: 2007-09-10 (1189382400000L) up to today
+                        return utcTimeMillis in 1189382400000L..maxSelectableMillis
+                    }
+                }
+            )
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val millis = datePickerState.selectedDateMillis
+                            showDatePicker = false
+                            if (millis != null) {
+                                val picked = utcFmt.format(Date(millis))
+                                val todayUtc = utcFmt.format(Date(maxSelectableMillis))
+                                onSelectDate(if (picked >= todayUtc) null else picked)
+                            }
+                        }
+                    ) {
+                        Text("この日のランキングを見る", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        if (selectedDate != null) {
+                            TextButton(
+                                onClick = {
+                                    showDatePicker = false
+                                    onSelectDate(null)
+                                }
+                            ) {
+                                Text("最新に戻す")
+                            }
+                        }
+                        TextButton(onClick = { showDatePicker = false }) {
+                            Text("キャンセル")
+                        }
+                    }
+                }
+            ) {
+                DatePicker(state = datePickerState)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
 
         PullToRefreshBox(
             isRefreshing = isLoading,

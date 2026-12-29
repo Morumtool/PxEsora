@@ -24,8 +24,10 @@ import com.example.data.model.BookmarkStatusFilter
 import com.example.data.model.BookmarkTagItem
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
+import com.example.data.model.IllustComment
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PageFilter
+import com.example.data.model.PagedCommentsResult
 import com.example.data.model.PagedResult
 import com.example.data.model.PagedUserResult
 import com.example.data.model.RankingMode
@@ -463,6 +465,7 @@ class PixivRepository(
     suspend fun getRankings(
         mode: RankingMode,
         filter: FilterOptions,
+        date: String? = null,
         nextUrl: String? = null,
         frequencySeed: Long = 0L
     ): PagedResult = withContext(Dispatchers.IO) {
@@ -477,7 +480,11 @@ class PixivRepository(
             val response = if (!nextUrl.isNullOrEmpty()) {
                 PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = nextUrl)
             } else {
-                PixivNetworkClient.apiService.getRanking(authHeader = authHeader, mode = mode.key)
+                PixivNetworkClient.apiService.getRanking(
+                    authHeader = authHeader,
+                    mode = mode.key,
+                    date = date?.takeIf { it.isNotBlank() }
+                )
             }
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
@@ -922,6 +929,47 @@ class PixivRepository(
             fallback, filter, mutedIds, mutedTags, bookmarkedIds,
             mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
         ).take(6)
+    }
+
+    suspend fun getIllustComments(
+        illustId: Long,
+        nextUrl: String? = null
+    ): PagedCommentsResult = withContext(Dispatchers.IO) {
+        val authHeader = authManager.getAuthHeader()
+        if (authHeader.isEmpty()) {
+            return@withContext PagedCommentsResult(emptyList(), null)
+        }
+        try {
+            val response = if (!nextUrl.isNullOrEmpty()) {
+                PixivNetworkClient.apiService.getNextCommentsPage(authHeader = authHeader, nextUrl = nextUrl)
+            } else {
+                PixivNetworkClient.apiService.getIllustComments(authHeader = authHeader, illustId = illustId)
+            }
+            if (response.isSuccessful && response.body() != null) {
+                val body = response.body()!!
+                val list = body.comments.map { dto ->
+                    IllustComment(
+                        id = dto.id,
+                        comment = dto.comment,
+                        date = dto.date,
+                        author = Author(
+                            id = dto.user.id,
+                            name = dto.user.name,
+                            account = dto.user.account,
+                            avatarUrl = dto.user.profileImageUrls?.medium
+                                ?: dto.user.profileImageUrls?.squareMedium
+                                ?: "https://s.pximg.net/common/images/no_profile.png",
+                            isFollowed = dto.user.isFollowed
+                        ),
+                        stampUrl = dto.stamp?.stampUrl,
+                        hasReplies = dto.hasReplies
+                    )
+                }
+                return@withContext PagedCommentsResult(list, body.nextUrl)
+            }
+        } catch (_: Exception) {
+        }
+        PagedCommentsResult(emptyList(), null)
     }
 
     suspend fun getUserBookmarks(
