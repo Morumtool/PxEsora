@@ -30,14 +30,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.TrendingUp
@@ -48,6 +52,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -60,6 +66,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -69,7 +76,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +111,7 @@ import com.example.ui.components.IllustCard
 import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,11 +151,18 @@ fun SearchScreen(
     onMuteIllust: ((Illust) -> Unit)? = null,
     onReduceAuthorFrequency: ((Author) -> Unit)? = null,
     visitedIllustIds: Set<Long> = emptySet(),
-    onBookmarkWithTags: ((Illust) -> Unit)? = null
+    onBookmarkWithTags: ((Illust) -> Unit)? = null,
+    onSelectRegion: (RegionFilter) -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val gridState = rememberLazyStaggeredGridState()
     val userListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var showRegionMenu by remember { mutableStateOf(false) }
+
+    val showScrollToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
 
     val shouldLoadMoreGrid by remember {
         derivedStateOf {
@@ -447,9 +465,7 @@ fun SearchScreen(
             }
         }
 
-        if (searchMode != SearchMode.USER &&
-            (filterOptions.regionFilter != RegionFilter.ALL || !filterOptions.safeModeOnly || filterOptions.activeFilterCount > 0)
-        ) {
+        if (searchMode != SearchMode.USER) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -458,18 +474,60 @@ fun SearchScreen(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 2.dp)
             ) {
-                if (filterOptions.regionFilter != RegionFilter.ALL) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = PixivBlue.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "地域: ${filterOptions.regionFilter.shortLabel}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PixivBlue,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                Box {
+                    val isRegionActive = filterOptions.regionFilter != RegionFilter.ALL
+                    FilterChip(
+                        selected = isRegionActive,
+                        onClick = { showRegionMenu = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (isRegionActive) "地域: ${filterOptions.regionFilter.shortLabel}" else "全地域",
+                                fontSize = 11.sp
+                            )
+                        },
+                        modifier = Modifier.testTag("search_region_filter_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PixivBlue,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White,
+                            selectedTrailingIconColor = Color.White
                         )
+                    )
+                    DropdownMenu(
+                        expanded = showRegionMenu,
+                        onDismissRequest = { showRegionMenu = false }
+                    ) {
+                        RegionFilter.values().forEach { region ->
+                            DropdownMenuItem(
+                                text = { Text(region.label, fontSize = 13.sp) },
+                                leadingIcon = {
+                                    if (filterOptions.regionFilter == region) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = PixivBlue)
+                                    } else {
+                                        Icon(Icons.Default.Public, contentDescription = null)
+                                    }
+                                },
+                                onClick = {
+                                    showRegionMenu = false
+                                    onSelectRegion(region)
+                                },
+                                modifier = Modifier.testTag("search_region_option_${region.name.lowercase()}")
+                            )
+                        }
                     }
                 }
                 if (!filterOptions.safeModeOnly) {
@@ -682,45 +740,65 @@ fun SearchScreen(
             }
         } else {
             // Artwork / Manga / Title Search Results
-            PullToRefreshBox(
-                isRefreshing = isDeepSearching,
-                onRefresh = { onSearch(searchQuery) },
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (isDeepSearching && illusts.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = PixivBlue)
-                    }
-                } else if (illusts.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("該当する作品が見つかりませんでした", style = MaterialTheme.typography.titleMedium)
-                    }
-                } else {
-                    LazyVerticalStaggeredGrid(
-                        state = gridState,
-                        columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                        horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
-                        verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(illusts, key = { it.id }) { illust ->
-                            IllustCard(
-                                illust = illust,
-                                showMetadata = appSettings.showCardMetadata,
-                                imageQuality = appSettings.imageQuality,
-                                hapticEnabled = appSettings.hapticFeedback,
-                                isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
-                                onClick = { onSelectIllust(illust) },
-                                onBookmarkToggle = { onBookmarkToggle(illust) },
-                                onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
-                                onMuteAuthor = { onMuteAuthor(illust.author) },
-                                onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
-                                onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
-                                onOpenAuthor = { onOpenAuthor(illust.author) },
-                                onDownload = { onDownload(illust) }
-                            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                PullToRefreshBox(
+                    isRefreshing = isDeepSearching,
+                    onRefresh = { onSearch(searchQuery) },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (isDeepSearching && illusts.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = PixivBlue)
                         }
+                    } else if (illusts.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("該当する作品が見つかりませんでした", style = MaterialTheme.typography.titleMedium)
+                        }
+                    } else {
+                        LazyVerticalStaggeredGrid(
+                            state = gridState,
+                            columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
+                            horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                            verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(illusts, key = { it.id }) { illust ->
+                                IllustCard(
+                                    illust = illust,
+                                    showMetadata = appSettings.showCardMetadata,
+                                    imageQuality = appSettings.imageQuality,
+                                    hapticEnabled = appSettings.hapticFeedback,
+                                    isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
+                                    onClick = { onSelectIllust(illust) },
+                                    onBookmarkToggle = { onBookmarkToggle(illust) },
+                                    onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
+                                    onMuteAuthor = { onMuteAuthor(illust.author) },
+                                    onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                                    onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                                    onOpenAuthor = { onOpenAuthor(illust.author) },
+                                    onDownload = { onDownload(illust) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showScrollToTop) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                gridState.animateScrollToItem(0)
+                            }
+                        },
+                        containerColor = PixivBlue,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp)
+                            .testTag("search_scroll_top_fab")
+                    ) {
+                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "先頭に戻る")
                     }
                 }
             }

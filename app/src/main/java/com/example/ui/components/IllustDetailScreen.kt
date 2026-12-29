@@ -887,8 +887,13 @@ fun IllustDetailScreen(
                     )
 
                     if (illust.createDate.length >= 10) {
+                        val dateLabel = if (illust.createDate.length >= 16) {
+                            "${illust.createDate.substring(0, 10)} ${illust.createDate.substring(11, 16)}"
+                        } else {
+                            illust.createDate.substring(0, 10)
+                        }
                         Text(
-                            text = illust.createDate.substring(0, 10),
+                            text = dateLabel,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

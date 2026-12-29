@@ -92,6 +92,7 @@ object BackupManager {
                 put("exactTagMatch", filterOptions.exactTagMatch)
                 put("safeModeOnly", filterOptions.safeModeOnly)
                 put("regionFilter", filterOptions.regionFilter.name)
+                put("strictRegionFilter", filterOptions.strictRegionFilter)
             })
 
             put("appSettings", JSONObject().apply {
@@ -216,7 +217,8 @@ object BackupManager {
                 negativeTags = negSet,
                 exactTagMatch = f.optBoolean("exactTagMatch", currentFilter.exactTagMatch),
                 safeModeOnly = f.optBoolean("safeModeOnly", currentFilter.safeModeOnly),
-                regionFilter = enumOrDefault(f.optString("regionFilter"), currentFilter.regionFilter)
+                regionFilter = enumOrDefault(f.optString("regionFilter"), currentFilter.regionFilter),
+                strictRegionFilter = f.optBoolean("strictRegionFilter", currentFilter.strictRegionFilter)
             )
         } ?: currentFilter
 

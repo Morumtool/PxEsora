@@ -262,6 +262,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var isLoadingMoreBookmarks = false
     private var isLoadingMoreHistory = false
     private var isLoadingMoreFollowing = false
+    private var loadHomeJob: Job? = null
+    private var loadRankingJob: Job? = null
+    private var searchJob: Job? = null
+    private var homeLoadSeq = 0L
+    private var rankingLoadSeq = 0L
+    private var searchLoadSeq = 0L
 
     // Selected Illust & Author detail overlays
     private val _selectedIllust = MutableStateFlow<Illust?>(null)
@@ -608,11 +614,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Persisted FilterOptions & AppSettings ---
+    private fun applyFilterImmediatelyToLoadedFeeds(options: FilterOptions) {
+        val mutedIds = mutedUsers.value.map { it.userId }.toSet()
+        val mutedTagSet = mutedTags.value.map { it.tagName }.toSet()
+        val mutedWorks = mutedIllustIds.value
+        val weights = userFrequencyWeightMap.value
+        val bookmarked = localBookmarks.value.map { it.illustId }.toSet()
+        _homeIllusts.value = repository.filterAndSort(
+            _homeIllusts.value, options, mutedIds, mutedTagSet, bookmarked,
+            mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+        )
+        _rankingIllusts.value = repository.filterAndSort(
+            _rankingIllusts.value, options, mutedIds, mutedTagSet, bookmarked,
+            preserveOriginalOrder = true, mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+        )
+        if (_hasSearched.value && _searchMode.value != SearchMode.USER) {
+            _searchIllusts.value = repository.filterAndSort(
+                _searchIllusts.value, options, mutedIds, mutedTagSet, bookmarked,
+                mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+            )
+        }
+    }
+
     fun updateFilter(options: FilterOptions) {
         _filterOptions.value = options
         if (options.safeModeOnly && _rankingMode.value.isR18Mode) {
             _rankingMode.value = RankingMode.DAY
         }
+        applyFilterImmediatelyToLoadedFeeds(options)
         viewModelScope.launch {
             preferencesManager.saveFilterOptions(options)
         }
@@ -925,6 +954,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_filterOptions.value.regionFilter == region) return
         val updated = _filterOptions.value.copy(regionFilter = region)
         _filterOptions.value = updated
+        applyFilterImmediatelyToLoadedFeeds(updated)
         viewModelScope.launch {
             preferencesManager.saveFilterOptions(updated)
         }
@@ -995,21 +1025,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadHome() {
         frequencySeed = System.currentTimeMillis()
-        viewModelScope.launch {
+        val seq = ++homeLoadSeq
+        loadHomeJob?.cancel()
+        loadHomeJob = viewModelScope.launch {
             _isLoadingHome.value = true
             try {
+                val activeFilter = _filterOptions.value
                 val result = when (_homeFeedMode.value) {
-                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(_filterOptions.value, frequencySeed = frequencySeed)
-                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(_filterOptions.value, frequencySeed = frequencySeed)
-                    HomeFeedMode.MANGA -> repository.getMangaRecommended(_filterOptions.value, frequencySeed = frequencySeed)
+                    HomeFeedMode.RECOMMENDED -> repository.getRecommendedIllusts(activeFilter, frequencySeed = frequencySeed)
+                    HomeFeedMode.FOLLOWING -> repository.getFollowIllusts(activeFilter, frequencySeed = frequencySeed)
+                    HomeFeedMode.MANGA -> repository.getMangaRecommended(activeFilter, frequencySeed = frequencySeed)
                 }
                 cacheIllusts(result.illusts)
                 homeNextUrl = result.nextUrl
                 _homeIllusts.value = result.illusts
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emitMessage("ホームの取得に失敗しました", true)
             } finally {
-                _isLoadingHome.value = false
+                if (seq == homeLoadSeq) {
+                    _isLoadingHome.value = false
+                }
             }
         }
     }
@@ -1037,7 +1074,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadRankings() {
         frequencySeed = System.currentTimeMillis()
-        viewModelScope.launch {
+        val seq = ++rankingLoadSeq
+        loadRankingJob?.cancel()
+        loadRankingJob = viewModelScope.launch {
             _isLoadingRanking.value = true
             try {
                 val result = repository.getRankings(
@@ -1050,10 +1089,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rankingNextUrl = result.nextUrl
                 _rankingIsDemo.value = result.isDemo
                 _rankingIllusts.value = result.illusts
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emitMessage("ランキングの取得に失敗しました", true)
             } finally {
-                _isLoadingRanking.value = false
+                if (seq == rankingLoadSeq) {
+                    _isLoadingRanking.value = false
+                }
             }
         }
     }
@@ -1135,7 +1178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isTitle = _searchMode.value == SearchMode.TITLE
         val pageLimit = _appSettings.value.deepSearchPages.coerceIn(1, 6)
 
-        viewModelScope.launch {
+        val seq = ++searchLoadSeq
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             _isDeepSearching.value = true
             _deepSearchProgress.value = "作品を一括取得して人気順比較中..."
             try {
@@ -1153,10 +1198,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cacheIllusts(result.illusts)
                 searchNextUrl = result.nextUrl
                 _searchIllusts.value = result.illusts
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emitMessage("検索中にエラーが発生しました: ${e.message}", true)
             } finally {
-                _isDeepSearching.value = false
+                if (seq == searchLoadSeq) {
+                    _isDeepSearching.value = false
+                }
             }
         }
     }
@@ -1257,7 +1306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val filter = _filterOptions.value
         val pool = getAllCachedIllusts().filter { illust ->
             (!filter.safeModeOnly || !illust.isR18) &&
-                IllustRegionClassifier.matches(illust, filter.regionFilter)
+                IllustRegionClassifier.matches(illust, filter.regionFilter, filter.strictRegionFilter)
         }
         val pick = pool.randomOrNull()
         if (pick != null) {

@@ -46,6 +46,7 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_EXACT_TAG_MATCH = booleanPreferencesKey("exact_tag_match")
     private val KEY_NEGATIVE_TAGS = stringSetPreferencesKey("negative_tags")
     private val KEY_REGION_FILTER = stringPreferencesKey("region_filter")
+    private val KEY_STRICT_REGION_FILTER = booleanPreferencesKey("strict_region_filter")
 
     // AppSettings keys
     private val KEY_IMAGE_QUALITY = stringPreferencesKey("image_quality")
@@ -87,7 +88,8 @@ class AppPreferencesManager(private val context: Context) {
             negativeTags = prefs[KEY_NEGATIVE_TAGS] ?: emptySet(),
             exactTagMatch = prefs[KEY_EXACT_TAG_MATCH] ?: false,
             safeModeOnly = prefs[KEY_SAFE_MODE] ?: true,
-            regionFilter = enumOrDefault(prefs[KEY_REGION_FILTER], RegionFilter.ALL)
+            regionFilter = enumOrDefault(prefs[KEY_REGION_FILTER], RegionFilter.ALL),
+            strictRegionFilter = prefs[KEY_STRICT_REGION_FILTER] ?: false
         )
     }
 
@@ -106,6 +108,7 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_EXACT_TAG_MATCH] = options.exactTagMatch
             prefs[KEY_NEGATIVE_TAGS] = options.negativeTags
             prefs[KEY_REGION_FILTER] = options.regionFilter.name
+            prefs[KEY_STRICT_REGION_FILTER] = options.strictRegionFilter
         }
     }
 

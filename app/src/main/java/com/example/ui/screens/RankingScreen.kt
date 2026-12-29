@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FilterAlt
@@ -36,6 +38,8 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -106,11 +110,13 @@ fun RankingScreen(
     onBookmarkWithTags: ((Illust) -> Unit)? = null,
     selectedDate: String? = null,
     onSelectDate: (String?) -> Unit = {},
-    onShiftDate: (Int) -> Unit = {}
+    onShiftDate: (Int) -> Unit = {},
+    onSelectRegion: (RegionFilter) -> Unit = {}
 ) {
     val gridState = rememberLazyStaggeredGridState()
     val coroutineScope = rememberCoroutineScope()
     var showDatePicker by remember { mutableStateOf(false) }
+    var showRegionMenu by remember { mutableStateOf(false) }
 
     val showScrollToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
@@ -340,54 +346,83 @@ fun RankingScreen(
             }
         }
 
-        if (filterOptions.regionFilter != RegionFilter.ALL || !filterOptions.safeModeOnly) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp)
-            ) {
-                if (filterOptions.regionFilter != RegionFilter.ALL) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = PixivBlue.copy(alpha = 0.14f),
-                        modifier = Modifier.clickable { onOpenFilter() }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Public,
-                                contentDescription = null,
-                                tint = PixivBlue,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "地域: ${filterOptions.regionFilter.shortLabel}",
-                                fontSize = 10.sp,
-                                color = PixivBlue,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-                if (!filterOptions.safeModeOnly) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFDC2626).copy(alpha = 0.14f),
-                        modifier = Modifier.clickable { onOpenFilter() }
-                    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+        ) {
+            Box {
+                val isRegionActive = filterOptions.regionFilter != RegionFilter.ALL
+                FilterChip(
+                    selected = isRegionActive,
+                    onClick = { showRegionMenu = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
                         Text(
-                            text = "R-18表示中",
-                            fontSize = 10.sp,
-                            color = Color(0xFFDC2626),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            text = if (isRegionActive) "地域: ${filterOptions.regionFilter.shortLabel}" else "全地域",
+                            fontSize = 11.sp
+                        )
+                    },
+                    modifier = Modifier.testTag("ranking_region_filter_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PixivBlue,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        selectedTrailingIconColor = Color.White
+                    )
+                )
+                DropdownMenu(
+                    expanded = showRegionMenu,
+                    onDismissRequest = { showRegionMenu = false }
+                ) {
+                    RegionFilter.values().forEach { region ->
+                        DropdownMenuItem(
+                            text = { Text(region.label, fontSize = 13.sp) },
+                            leadingIcon = {
+                                if (filterOptions.regionFilter == region) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = PixivBlue)
+                                } else {
+                                    Icon(Icons.Default.Public, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                showRegionMenu = false
+                                onSelectRegion(region)
+                            },
+                            modifier = Modifier.testTag("ranking_region_option_${region.name.lowercase()}")
                         )
                     }
+                }
+            }
+            if (!filterOptions.safeModeOnly) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFDC2626).copy(alpha = 0.14f),
+                    modifier = Modifier.clickable { onOpenFilter() }
+                ) {
+                    Text(
+                        text = "R-18表示中",
+                        fontSize = 10.sp,
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
                 }
             }
         }

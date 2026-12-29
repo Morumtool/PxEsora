@@ -92,6 +92,7 @@ fun FilterBottomSheet(
     var negativeTags by remember { mutableStateOf(initialFilter.negativeTags) }
     var safeModeOnly by remember { mutableStateOf(initialFilter.safeModeOnly) }
     var regionFilter by remember { mutableStateOf(initialFilter.regionFilter) }
+    var strictRegionFilter by remember { mutableStateOf(initialFilter.strictRegionFilter) }
     var newNegativeTagInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -253,6 +254,45 @@ fun FilterBottomSheet(
                             selectedLabelColor = Color.White
                         )
                     )
+                }
+            }
+
+            if (regionFilter != RegionFilter.ALL) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "日本判定を厳密にする",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (strictRegionFilter) {
+                                    "タイトル・説明文・作者名に日本語がある作品のみ日本と判定"
+                                } else {
+                                    "バランス判定（Skeb/FANBOXリンクや創作タグの日本絵師も保持）"
+                                },
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = strictRegionFilter,
+                            onCheckedChange = { strictRegionFilter = it },
+                            colors = SwitchDefaults.colors(checkedTrackColor = PixivBlue),
+                            modifier = Modifier.testTag("filter_strict_region_switch")
+                        )
+                    }
                 }
             }
 
@@ -521,6 +561,7 @@ fun FilterBottomSheet(
                         bookmarkStatus = BookmarkStatusFilter.ALL
                         negativeTags = emptySet()
                         regionFilter = RegionFilter.ALL
+                        strictRegionFilter = false
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
@@ -544,7 +585,8 @@ fun FilterBottomSheet(
                             bookmarkStatus = bookmarkStatus,
                             negativeTags = negativeTags,
                             safeModeOnly = safeModeOnly,
-                            regionFilter = regionFilter
+                            regionFilter = regionFilter,
+                            strictRegionFilter = strictRegionFilter
                         )
                         onApply(newOptions)
                     },

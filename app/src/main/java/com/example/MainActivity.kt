@@ -514,7 +514,8 @@ class MainActivity : ComponentActivity() {
                                         onBookmarkWithTags = { bookmarkTagTargetIllust = it },
                                         selectedDate = selectedRankingDate,
                                         onSelectDate = { viewModel.setRankingDate(it) },
-                                        onShiftDate = { viewModel.shiftRankingDate(it) }
+                                        onShiftDate = { viewModel.shiftRankingDate(it) },
+                                        onSelectRegion = { viewModel.setRegionFilter(it) }
                                     )
                                 }
 
@@ -555,7 +556,8 @@ class MainActivity : ComponentActivity() {
                                         onMuteIllust = { viewModel.muteIllust(it) },
                                         onReduceAuthorFrequency = { frequencySheetAuthor = it },
                                         visitedIllustIds = visitedIllustIds,
-                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it },
+                                        onSelectRegion = { viewModel.setRegionFilter(it) }
                                     )
                                 }
 

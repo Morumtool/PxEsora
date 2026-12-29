@@ -447,4 +447,161 @@ class ExampleRobolectricTest {
         )
         assertEquals(listOf(10L), filtered.map { it.id })
     }
+
+    @Test
+    fun `japan region filter excludes overseas artworks even when crowd-sourced Japanese tags are present`() {
+        fun makeWork(
+            id: Long,
+            title: String,
+            caption: String = "",
+            authorName: String = "Artist",
+            tags: List<String> = listOf("女の子", "オリジナル", "10000users入り")
+        ) = com.example.data.model.Illust(
+            id = id,
+            title = title,
+            caption = caption,
+            author = Author(id = id, name = authorName),
+            squareMediumUrl = "",
+            mediumUrl = "",
+            largeUrl = "",
+            originalUrl = "",
+            tags = tags.map { com.example.data.model.TagItem(it) },
+            totalBookmarks = 1000,
+            totalViews = 10000
+        )
+
+        val enWithJpTags = makeWork(1L, "Blue Archive", "Twitter @kuro", "Kuro")
+        val cnWithKatakanaTitle = makeWork(2L, "ブルーアーカイブ ユウカ", "摸鱼！", "Lia")
+        val twWithJpTags = makeWork(3L, "藍天白雲", "繪圖練習中", "小夜")
+        val krMixedKana = makeWork(4L, "스즈미 / ブルアカ", "그림 연습", "작가")
+        val enKaomojiTsu = makeWork(5L, "Morning sketch", "Hope you like it (っ´ω`c)", "Alex")
+        val sharedKanjiOnly = makeWork(6L, "少女", "", "白夜")
+        val realJpByAuthor = makeWork(7L, "Miku", "", "ねこ")
+        val realJpByCaption = makeWork(8L, "Untitled", "お久しぶりです！よろしくお願いします。", "Takashi")
+
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(enWithJpTags, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(cnWithKatakanaTitle, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(twWithJpTags, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(krMixedKana, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(enKaomojiTsu, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(sharedKanjiOnly, com.example.data.model.RegionFilter.JAPAN))
+
+        assertEquals(com.example.data.model.IllustRegion.ENGLISH, com.example.data.model.IllustRegionClassifier.classify(enWithJpTags))
+        assertEquals(com.example.data.model.IllustRegion.CHINA_TAIWAN, com.example.data.model.IllustRegionClassifier.classify(cnWithKatakanaTitle))
+        assertEquals(com.example.data.model.IllustRegion.CHINA_TAIWAN, com.example.data.model.IllustRegionClassifier.classify(twWithJpTags))
+        assertEquals(com.example.data.model.IllustRegion.KOREA, com.example.data.model.IllustRegionClassifier.classify(krMixedKana))
+        assertEquals(com.example.data.model.IllustRegion.ENGLISH, com.example.data.model.IllustRegionClassifier.classify(enKaomojiTsu))
+
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(realJpByAuthor, com.example.data.model.RegionFilter.JAPAN))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(realJpByCaption, com.example.data.model.RegionFilter.JAPAN))
+    }
+
+    @Test
+    fun `balanced mode rescues legitimate Japanese creators while strict mode enforces author-text signals`() {
+        fun makeWork(
+            id: Long,
+            title: String,
+            caption: String = "",
+            authorName: String = "Artist",
+            tags: List<String> = emptyList()
+        ) = com.example.data.model.Illust(
+            id = id,
+            title = title,
+            caption = caption,
+            author = Author(id = id, name = authorName),
+            squareMediumUrl = "",
+            mediumUrl = "",
+            largeUrl = "",
+            originalUrl = "",
+            tags = tags.map { com.example.data.model.TagItem(it) },
+            totalBookmarks = 500,
+            totalViews = 5000
+        )
+
+        val jpWithSkeb = makeWork(
+            id = 101L,
+            title = "Miku",
+            caption = "https://skeb.jp/@artist_jp",
+            authorName = "Kuro",
+            tags = listOf("初音ミク")
+        )
+        val jpEnglishTitleUchinoko = makeWork(
+            id = 102L,
+            title = "Summer Dress",
+            caption = "",
+            authorName = "Aoi",
+            tags = listOf("うちの子", "オリジナル")
+        )
+        val jpSharedKanjiRichTags = makeWork(
+            id = 103L,
+            title = "無題",
+            caption = "",
+            authorName = "佐藤",
+            tags = listOf("オリジナル", "女の子", "制服", "夕焼け")
+        )
+        val overseasCommission = makeWork(
+            id = 104L,
+            title = "OC Commission",
+            caption = "Commissions open! Hope you like this piece!",
+            authorName = "Alex",
+            tags = listOf("うちの子", "女の子", "オリジナル", "背景")
+        )
+
+        // Skeb/FANBOX URLs identify Japanese creators in both balanced and strict modes
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(jpWithSkeb, com.example.data.model.RegionFilter.JAPAN, strictJapan = false))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(jpWithSkeb, com.example.data.model.RegionFilter.JAPAN, strictJapan = true))
+
+        // Balanced mode avoids false exclusion of Japanese creators using EN/Kanji titles
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(jpEnglishTitleUchinoko, com.example.data.model.RegionFilter.JAPAN, strictJapan = false))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(jpSharedKanjiRichTags, com.example.data.model.RegionFilter.JAPAN, strictJapan = false))
+
+        // Strict mode falls back to requiring creator-text Japanese signals
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(jpEnglishTitleUchinoko, com.example.data.model.RegionFilter.JAPAN, strictJapan = true))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(jpSharedKanjiRichTags, com.example.data.model.RegionFilter.JAPAN, strictJapan = true))
+
+        // English prose / overseas commission hints stay excluded even in balanced mode
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(overseasCommission, com.example.data.model.RegionFilter.JAPAN, strictJapan = false))
+    }
+
+    @Test
+    fun `strictRegionFilter persists in AppPreferencesManager and BackupManager`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.AppPreferencesManager(context)
+        val database = AppDatabase.getInstance(context)
+        prefs.resetAll()
+
+        val savedFilter = FilterOptions(
+            regionFilter = com.example.data.model.RegionFilter.JAPAN,
+            strictRegionFilter = true
+        )
+        assertEquals(2, savedFilter.activeFilterCount)
+
+        prefs.saveFilterOptions(savedFilter)
+        val reloaded = prefs.loadFilterOptions()
+        assertEquals(com.example.data.model.RegionFilter.JAPAN, reloaded.regionFilter)
+        assertTrue(reloaded.strictRegionFilter)
+
+        val backupResult = com.example.data.backup.BackupManager.performAutoBackup(
+            context = context,
+            filterOptions = savedFilter,
+            appSettings = com.example.data.model.AppSettings(),
+            database = database,
+            themeConfig = com.example.data.model.ThemeConfig()
+        )
+        assertTrue(backupResult.isSuccess)
+
+        prefs.resetAll()
+        val restored = com.example.data.backup.BackupManager.restoreLatestAutoBackup(
+            context = context,
+            database = database,
+            preferencesManager = prefs,
+            currentFilter = FilterOptions(),
+            currentSettings = com.example.data.model.AppSettings()
+        )
+        assertTrue(restored.isSuccess)
+        assertTrue(restored.getOrThrow().filterOptions.strictRegionFilter)
+
+        prefs.resetAll()
+    }
 }
+

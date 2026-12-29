@@ -23,7 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -32,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -41,9 +44,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +63,7 @@ import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivPink
 import com.example.ui.viewmodel.BookmarkTabMode
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +97,11 @@ fun BookmarksScreen(
     onBookmarkWithTags: ((Illust) -> Unit)? = null
 ) {
     val gridState = rememberLazyStaggeredGridState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val showScrollToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -139,28 +150,44 @@ fun BookmarksScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.CollectionsBookmark,
-                contentDescription = null,
-                tint = PixivPink,
-                modifier = Modifier.size(26.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column {
-                Text(
-                    text = "ブックマーク",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.CollectionsBookmark,
+                    contentDescription = null,
+                    tint = PixivPink,
+                    modifier = Modifier.size(26.dp)
                 )
-                Text(
-                    text = if (isLoggedIn) "pixivアカウント同期 (${displayIllusts.size}件)" else "端末保存 (${displayIllusts.size}件)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "ブックマーク",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isLoggedIn) "pixivアカウント同期 (${displayIllusts.size}件)" else "端末保存 (${displayIllusts.size}件)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (displayIllusts.isNotEmpty()) {
+                IconButton(
+                    onClick = { onSelectIllust(displayIllusts.random()) },
+                    modifier = Modifier.testTag("bookmarks_random_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shuffle,
+                        contentDescription = "ブックマークからランダム表示",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -254,69 +281,89 @@ fun BookmarksScreen(
             }
         }
 
-        PullToRefreshBox(
-            isRefreshing = isLoading,
-            onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (isLoading && displayIllusts.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PixivBlue)
+        Box(modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(
+                isRefreshing = isLoading,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (isLoading && displayIllusts.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PixivBlue)
+                    }
+                } else if (displayIllusts.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = if (bookmarkFilterQuery.isNotEmpty()) "条件に一致するブクマがありません" else "ブックマークした作品はありません",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "作品のブックマークアイコンをタップするとここに追加されます。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    LazyVerticalStaggeredGrid(
+                        state = gridState,
+                        columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
+                        horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                        verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(displayIllusts, key = { it.id }) { illust ->
+                            IllustCard(
+                                illust = illust.copy(isBookmarked = true),
+                                showMetadata = appSettings.showCardMetadata,
+                                imageQuality = appSettings.imageQuality,
+                                hapticEnabled = appSettings.hapticFeedback,
+                                isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
+                                onClick = { onSelectIllust(illust) },
+                                onBookmarkToggle = { onBookmarkToggle(illust) },
+                                onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
+                                onMuteAuthor = { onMuteAuthor(illust.author) },
+                                onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                                onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                                onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
+                                onDownload = { onDownload(illust) }
+                            )
+                        }
+                    }
                 }
-            } else if (displayIllusts.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
+            }
+
+            if (showScrollToTop) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            gridState.animateScrollToItem(0)
+                        }
+                    },
+                    containerColor = PixivBlue,
+                    contentColor = Color.White,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp)
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 16.dp)
+                        .testTag("bookmarks_scroll_top_fab")
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (bookmarkFilterQuery.isNotEmpty()) "条件に一致するブクマがありません" else "ブックマークした作品はありません",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "作品のブックマークアイコンをタップするとここに追加されます。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                LazyVerticalStaggeredGrid(
-                    state = gridState,
-                    columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
-                    verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(displayIllusts, key = { it.id }) { illust ->
-                        IllustCard(
-                            illust = illust.copy(isBookmarked = true),
-                            showMetadata = appSettings.showCardMetadata,
-                            imageQuality = appSettings.imageQuality,
-                            hapticEnabled = appSettings.hapticFeedback,
-                            isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
-                            onClick = { onSelectIllust(illust) },
-                            onBookmarkToggle = { onBookmarkToggle(illust) },
-                            onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
-                            onMuteAuthor = { onMuteAuthor(illust.author) },
-                            onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
-                            onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
-                            onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
-                            onDownload = { onDownload(illust) }
-                        )
-                    }
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "先頭に戻る")
                 }
             }
         }

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.pxviewplus.artkxz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 11
-    versionName = "3.8.3"
+    versionCode = 12
+    versionName = "3.8.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

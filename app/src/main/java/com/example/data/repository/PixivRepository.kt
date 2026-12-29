@@ -333,7 +333,7 @@ class PixivRepository(
             }
 
             if (filter.safeModeOnly && illust.isR18) return@filter false
-            if (!IllustRegionClassifier.matches(illust, filter.regionFilter)) return@filter false
+            if (!IllustRegionClassifier.matches(illust, filter.regionFilter, filter.strictRegionFilter)) return@filter false
             if (!matchesTimeRange(illust.createDate, filter.timeRange, nowMillis)) return@filter false
 
             val isBookmarked = illust.isBookmarked || bookmarkedIds.contains(illust.id)
@@ -541,7 +541,9 @@ class PixivRepository(
                     mutedWorks = mutedWorks,
                     weights = weights,
                     frequencySeed = frequencySeed,
-                    allowExtraPages = nextUrl == null
+                    allowExtraPages = true,
+                    minDesiredCount = if (nextUrl == null) 12 else 4,
+                    maxExtraPages = if (nextUrl == null) 3 else 2
                 )
                 return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             } else if (r18Extra.isNotEmpty()) {
@@ -626,7 +628,9 @@ class PixivRepository(
                     mutedWorks = mutedWorks,
                     weights = weights,
                     frequencySeed = frequencySeed,
-                    allowExtraPages = nextUrl == null
+                    allowExtraPages = true,
+                    minDesiredCount = if (nextUrl == null) 12 else 4,
+                    maxExtraPages = if (nextUrl == null) 3 else 2
                 )
                 return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             } else if (r18Extra.isNotEmpty()) {
@@ -700,7 +704,9 @@ class PixivRepository(
                     mutedWorks = mutedWorks,
                     weights = weights,
                     frequencySeed = frequencySeed,
-                    allowExtraPages = nextUrl == null
+                    allowExtraPages = true,
+                    minDesiredCount = if (nextUrl == null) 12 else 4,
+                    maxExtraPages = if (nextUrl == null) 3 else 2
                 )
                 return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             }
@@ -748,7 +754,9 @@ class PixivRepository(
                     weights = weights,
                     frequencySeed = frequencySeed,
                     preserveOriginalOrder = true,
-                    allowExtraPages = nextUrl == null
+                    allowExtraPages = true,
+                    minDesiredCount = if (nextUrl == null) 12 else 4,
+                    maxExtraPages = if (nextUrl == null) 3 else 2
                 )
                 return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             }
