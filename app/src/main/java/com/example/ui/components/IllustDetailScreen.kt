@@ -102,6 +102,7 @@ import coil.request.ImageRequest
 import com.example.data.model.Author
 import com.example.data.model.Illust
 import com.example.data.model.IllustComment
+import com.example.data.model.IllustRegionClassifier
 import com.example.data.ugoira.UgoiraRepository
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
@@ -892,6 +893,20 @@ fun IllustDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    val detectedRegion = remember(illust.id) { IllustRegionClassifier.classify(illust) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PixivBlue.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "言語・地域: ${detectedRegion.label}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PixivBlue,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -909,11 +924,37 @@ fun IllustDetailScreen(
                 }
 
                 // Interactive Tags Section
-                Text(
-                    text = "タグ（タップで検索・長押しでミュート）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "タグ（タップで検索・長押しでミュート）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (illust.tags.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val allTags = illust.tags.joinToString(" ") { "#${it.name}" }
+                                cm.setPrimaryClip(ClipData.newPlainText("illust_tags", allTags))
+                                onNotify("タグ${illust.tags.size}件をコピーしました")
+                            },
+                            modifier = Modifier.testTag("detail_copy_all_tags_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("全タグをコピー", fontSize = 12.sp)
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
 
                 FlowRow(
@@ -922,6 +963,9 @@ fun IllustDetailScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     illust.tags.forEach { tag ->
+                        val translated = tag.translatedName?.takeIf {
+                            it.isNotBlank() && !it.equals(tag.name, ignoreCase = true)
+                        }
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -931,7 +975,7 @@ fun IllustDetailScreen(
                             )
                         ) {
                             Text(
-                                text = "#${tag.name}",
+                                text = if (translated != null) "#${tag.name} ($translated)" else "#${tag.name}",
                                 fontSize = 12.sp,
                                 color = PixivBlue,
                                 fontWeight = FontWeight.Medium,

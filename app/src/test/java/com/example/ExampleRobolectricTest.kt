@@ -284,7 +284,11 @@ class ExampleRobolectricTest {
         )
         database.muteDao().insertMutedTag(com.example.data.local.MutedTagEntity(tagName = "TestMutedTag"))
 
-        val savedFilter = FilterOptions(safeModeOnly = false, minBookmarks = 1234)
+        val savedFilter = FilterOptions(
+            safeModeOnly = false,
+            minBookmarks = 1234,
+            regionFilter = com.example.data.model.RegionFilter.JAPAN
+        )
         val savedSettings = defaultSettings.copy(gridColumns = 3, autoBackupEnabled = true)
         val savedTheme = com.example.data.model.ThemeConfig(
             themeMode = com.example.data.model.ThemeMode.DARK,
@@ -319,6 +323,7 @@ class ExampleRobolectricTest {
         val summary = restoredResult.getOrThrow()
         assertFalse(summary.filterOptions.safeModeOnly)
         assertEquals(1234, summary.filterOptions.minBookmarks)
+        assertEquals(com.example.data.model.RegionFilter.JAPAN, summary.filterOptions.regionFilter)
         assertEquals(3, summary.appSettings.gridColumns)
         assertEquals(com.example.data.model.ThemeMode.DARK, summary.themeConfig.themeMode)
         assertEquals(20, summary.themeConfig.cardCornerRadiusDp)
@@ -328,5 +333,118 @@ class ExampleRobolectricTest {
         prefs.resetAll()
         database.muteDao().clearAllMutedUsers()
         database.muteDao().clearAllMutedTags()
+    }
+
+    @Test
+    fun `region classifier distinguishes Japan, ChinaTaiwan, Korea, English, and Overseas accurately`() {
+        fun makeIllust(
+            id: Long,
+            title: String,
+            caption: String = "",
+            authorName: String = "Artist",
+            tags: List<com.example.data.model.TagItem> = emptyList(),
+            createDate: String = "2026-04-01T12:00:00+09:00",
+            totalViews: Int = 5000
+        ) = com.example.data.model.Illust(
+            id = id,
+            title = title,
+            caption = caption,
+            author = Author(id = id, name = authorName),
+            squareMediumUrl = "",
+            mediumUrl = "",
+            largeUrl = "",
+            originalUrl = "",
+            tags = tags,
+            createDate = createDate,
+            totalBookmarks = 500,
+            totalViews = totalViews
+        )
+
+        val jpKana = makeIllust(1L, "春の風景", tags = listOf(com.example.data.model.TagItem("オリジナル")))
+        val jpShinjitai = makeIllust(2L, "桜駅風景", tags = listOf(com.example.data.model.TagItem("landscape", "風景")))
+        val cnSimplified = makeIllust(3L, "明日方舟同人", caption = "谢谢大家喜欢这个设计", tags = listOf(com.example.data.model.TagItem("少女", "女の子")))
+        val cnTraditional = makeIllust(4L, "藍天白雲", authorName = "台灣繪師", tags = listOf(com.example.data.model.TagItem("原創", "オリジナル")))
+        val krWork = makeIllust(5L, "봄날의 소녀", tags = listOf(com.example.data.model.TagItem("창작", "オリジナル")))
+        val enWork = makeIllust(6L, "Cyberpunk City", caption = "Thanks for viewing!", tags = listOf(com.example.data.model.TagItem("original", "オリジナル")))
+
+        assertEquals(com.example.data.model.IllustRegion.JAPAN, com.example.data.model.IllustRegionClassifier.classify(jpKana))
+        assertEquals(com.example.data.model.IllustRegion.JAPAN, com.example.data.model.IllustRegionClassifier.classify(jpShinjitai))
+        assertEquals(com.example.data.model.IllustRegion.CHINA_TAIWAN, com.example.data.model.IllustRegionClassifier.classify(cnSimplified))
+        assertEquals(com.example.data.model.IllustRegion.CHINA_TAIWAN, com.example.data.model.IllustRegionClassifier.classify(cnTraditional))
+        assertEquals(com.example.data.model.IllustRegion.KOREA, com.example.data.model.IllustRegionClassifier.classify(krWork))
+        assertEquals(com.example.data.model.IllustRegion.ENGLISH, com.example.data.model.IllustRegionClassifier.classify(enWork))
+
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(jpKana, com.example.data.model.RegionFilter.JAPAN))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(cnSimplified, com.example.data.model.RegionFilter.JAPAN))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(cnSimplified, com.example.data.model.RegionFilter.OVERSEAS))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(krWork, com.example.data.model.RegionFilter.OVERSEAS))
+        assertTrue(com.example.data.model.IllustRegionClassifier.matches(enWork, com.example.data.model.RegionFilter.ENGLISH))
+        assertFalse(com.example.data.model.IllustRegionClassifier.matches(jpKana, com.example.data.model.RegionFilter.OVERSEAS))
+    }
+
+    @Test
+    fun `repository filterAndSort applies region, time range, and min views filters`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val authManager = PixivAuthManager(context)
+        val database = AppDatabase.getInstance(context)
+        val repository = PixivRepository(context, authManager, database)
+
+        val prefs = com.example.data.local.AppPreferencesManager(context)
+        val savedRegion = FilterOptions(
+            regionFilter = com.example.data.model.RegionFilter.KOREA,
+            timeRange = com.example.data.model.TimeRangeFilter.WEEK,
+            minViews = 10000
+        )
+        prefs.saveFilterOptions(savedRegion)
+        val reloaded = prefs.loadFilterOptions()
+        assertEquals(com.example.data.model.RegionFilter.KOREA, reloaded.regionFilter)
+        assertEquals(com.example.data.model.TimeRangeFilter.WEEK, reloaded.timeRange)
+        assertEquals(10000, reloaded.minViews)
+        prefs.resetAll()
+
+        val recentJp = com.example.data.model.Illust(
+            id = 10L,
+            title = "新作イラスト",
+            author = Author(id = 10L, name = "絵師A"),
+            squareMediumUrl = "",
+            mediumUrl = "",
+            largeUrl = "",
+            originalUrl = "",
+            createDate = "2026-04-10T10:00:00+09:00",
+            totalBookmarks = 800,
+            totalViews = 20000
+        )
+        val oldJp = recentJp.copy(
+            id = 11L,
+            title = "昔のイラスト",
+            createDate = "2026-03-01T10:00:00+09:00",
+            totalViews = 25000
+        )
+        val lowViewKr = recentJp.copy(
+            id = 12L,
+            title = "한국 일러스트",
+            author = Author(id = 12L, name = "작가B"),
+            totalViews = 3000
+        )
+        val recentEn = recentJp.copy(
+            id = 13L,
+            title = "Skyline",
+            author = Author(id = 13L, name = "ArtistEN"),
+            totalViews = 18000
+        )
+
+        val nowMillis = 1775822400000L // ~2026-04-10T12:00:00Z
+        val filtered = repository.filterAndSort(
+            list = listOf(recentJp, oldJp, lowViewKr, recentEn),
+            filter = FilterOptions(
+                regionFilter = com.example.data.model.RegionFilter.JAPAN,
+                timeRange = com.example.data.model.TimeRangeFilter.DAY,
+                minViews = 10000
+            ),
+            mutedIds = emptySet(),
+            mutedTags = emptySet(),
+            nowMillis = nowMillis
+        )
+        assertEquals(listOf(10L), filtered.map { it.id })
     }
 }

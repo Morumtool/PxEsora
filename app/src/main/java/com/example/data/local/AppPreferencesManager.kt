@@ -17,6 +17,7 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.ImageQuality
 import com.example.data.model.PageFilter
+import com.example.data.model.RegionFilter
 import com.example.data.model.SaveFilenameFormat
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
@@ -44,6 +45,7 @@ class AppPreferencesManager(private val context: Context) {
     private val KEY_BOOKMARK_STATUS = stringPreferencesKey("bookmark_status")
     private val KEY_EXACT_TAG_MATCH = booleanPreferencesKey("exact_tag_match")
     private val KEY_NEGATIVE_TAGS = stringSetPreferencesKey("negative_tags")
+    private val KEY_REGION_FILTER = stringPreferencesKey("region_filter")
 
     // AppSettings keys
     private val KEY_IMAGE_QUALITY = stringPreferencesKey("image_quality")
@@ -84,7 +86,8 @@ class AppPreferencesManager(private val context: Context) {
             bookmarkStatus = enumOrDefault(prefs[KEY_BOOKMARK_STATUS], BookmarkStatusFilter.ALL),
             negativeTags = prefs[KEY_NEGATIVE_TAGS] ?: emptySet(),
             exactTagMatch = prefs[KEY_EXACT_TAG_MATCH] ?: false,
-            safeModeOnly = prefs[KEY_SAFE_MODE] ?: true
+            safeModeOnly = prefs[KEY_SAFE_MODE] ?: true,
+            regionFilter = enumOrDefault(prefs[KEY_REGION_FILTER], RegionFilter.ALL)
         )
     }
 
@@ -102,6 +105,7 @@ class AppPreferencesManager(private val context: Context) {
             prefs[KEY_BOOKMARK_STATUS] = options.bookmarkStatus.name
             prefs[KEY_EXACT_TAG_MATCH] = options.exactTagMatch
             prefs[KEY_NEGATIVE_TAGS] = options.negativeTags
+            prefs[KEY_REGION_FILTER] = options.regionFilter.name
         }
     }
 

@@ -15,6 +15,7 @@ import com.example.data.local.MutedUserEntity
 import com.example.data.local.UserFrequencyWeightEntity
 import com.example.data.model.AppSettings
 import com.example.data.model.FilterOptions
+import com.example.data.model.RegionFilter
 import com.example.data.model.ThemeConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -90,6 +91,7 @@ object BackupManager {
                 put("negativeTags", JSONArray(filterOptions.negativeTags.toList()))
                 put("exactTagMatch", filterOptions.exactTagMatch)
                 put("safeModeOnly", filterOptions.safeModeOnly)
+                put("regionFilter", filterOptions.regionFilter.name)
             })
 
             put("appSettings", JSONObject().apply {
@@ -213,7 +215,8 @@ object BackupManager {
                 bookmarkStatus = enumOrDefault(f.optString("bookmarkStatus"), currentFilter.bookmarkStatus),
                 negativeTags = negSet,
                 exactTagMatch = f.optBoolean("exactTagMatch", currentFilter.exactTagMatch),
-                safeModeOnly = f.optBoolean("safeModeOnly", currentFilter.safeModeOnly)
+                safeModeOnly = f.optBoolean("safeModeOnly", currentFilter.safeModeOnly),
+                regionFilter = enumOrDefault(f.optString("regionFilter"), currentFilter.regionFilter)
             )
         } ?: currentFilter
 

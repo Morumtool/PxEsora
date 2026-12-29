@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +56,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,10 +71,12 @@ import com.example.data.model.Author
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.RankingMode
+import com.example.data.model.RegionFilter
 import com.example.ui.components.IllustCard
 import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivGold
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,7 +109,12 @@ fun RankingScreen(
     onShiftDate: (Int) -> Unit = {}
 ) {
     val gridState = rememberLazyStaggeredGridState()
+    val coroutineScope = rememberCoroutineScope()
     var showDatePicker by remember { mutableStateOf(false) }
+
+    val showScrollToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -329,71 +340,143 @@ fun RankingScreen(
             }
         }
 
+        if (filterOptions.regionFilter != RegionFilter.ALL || !filterOptions.safeModeOnly) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+            ) {
+                if (filterOptions.regionFilter != RegionFilter.ALL) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PixivBlue.copy(alpha = 0.14f),
+                        modifier = Modifier.clickable { onOpenFilter() }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                tint = PixivBlue,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "地域: ${filterOptions.regionFilter.shortLabel}",
+                                fontSize = 10.sp,
+                                color = PixivBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                if (!filterOptions.safeModeOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFDC2626).copy(alpha = 0.14f),
+                        modifier = Modifier.clickable { onOpenFilter() }
+                    ) {
+                        Text(
+                            text = "R-18表示中",
+                            fontSize = 10.sp,
+                            color = Color(0xFFDC2626),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(2.dp))
 
-        PullToRefreshBox(
-            isRefreshing = isLoading,
-            onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (isLoading && illusts.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PixivBlue)
-                }
-            } else {
-                LazyVerticalStaggeredGrid(
-                    state = gridState,
-                    columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
-                    verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(illusts, key = { _, illust -> illust.id }) { index, illust ->
-                        Box {
-                            IllustCard(
-                                illust = illust,
-                                showMetadata = appSettings.showCardMetadata,
-                                imageQuality = appSettings.imageQuality,
-                                hapticEnabled = appSettings.hapticFeedback,
-                                isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
-                                onClick = { onSelectIllust(illust) },
-                                onBookmarkToggle = { onBookmarkToggle(illust) },
-                                onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
-                                onMuteAuthor = { onMuteAuthor(illust.author) },
-                                onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
-                                onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
-                                onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
-                                onDownload = { onDownload(illust) }
-                            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(
+                isRefreshing = isLoading,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (isLoading && illusts.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PixivBlue)
+                    }
+                } else {
+                    LazyVerticalStaggeredGrid(
+                        state = gridState,
+                        columns = StaggeredGridCells.Fixed(appSettings.gridColumns.coerceIn(2, 3)),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
+                        horizontalArrangement = Arrangement.spacedBy(LocalPxThemeExtras.current.gridSpacing),
+                        verticalItemSpacing = LocalPxThemeExtras.current.gridSpacing,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(illusts, key = { _, illust -> illust.id }) { index, illust ->
+                            Box {
+                                IllustCard(
+                                    illust = illust,
+                                    showMetadata = appSettings.showCardMetadata,
+                                    imageQuality = appSettings.imageQuality,
+                                    hapticEnabled = appSettings.hapticFeedback,
+                                    isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
+                                    onClick = { onSelectIllust(illust) },
+                                    onBookmarkToggle = { onBookmarkToggle(illust) },
+                                    onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
+                                    onMuteAuthor = { onMuteAuthor(illust.author) },
+                                    onMuteIllust = onMuteIllust?.let { cb -> { cb(illust) } },
+                                    onReduceAuthorFrequency = onReduceAuthorFrequency?.let { cb -> { cb(illust.author) } },
+                                    onOpenAuthor = onOpenAuthor?.let { cb -> { cb(illust.author) } },
+                                    onDownload = { onDownload(illust) }
+                                )
 
-                            val rank = index + 1
-                            val badgeColor = when (rank) {
-                                1 -> PixivGold
-                                2 -> Color(0xFFB0B8C1)
-                                3 -> Color(0xFFCD7F32)
-                                else -> Color.Black.copy(alpha = 0.65f)
-                            }
+                                val rank = index + 1
+                                val badgeColor = when (rank) {
+                                    1 -> PixivGold
+                                    2 -> Color(0xFFB0B8C1)
+                                    3 -> Color(0xFFCD7F32)
+                                    else -> Color.Black.copy(alpha = 0.65f)
+                                }
 
-                            Surface(
-                                shape = CircleShape,
-                                color = badgeColor,
-                                modifier = Modifier
-                                    .padding(8.dp)
-                                    .size(24.dp)
-                                    .align(Alignment.TopStart)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "$rank",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = badgeColor,
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .size(24.dp)
+                                        .align(Alignment.TopStart)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "$rank",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            if (showScrollToTop) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            gridState.animateScrollToItem(0)
+                        }
+                    },
+                    containerColor = PixivBlue,
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 16.dp)
+                        .testTag("ranking_scroll_top_fab")
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "先頭に戻る")
                 }
             }
         }

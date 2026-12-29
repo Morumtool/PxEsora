@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -48,11 +49,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -87,6 +90,7 @@ import com.example.data.model.AppSettings
 import com.example.data.model.Author
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
+import com.example.data.model.RegionFilter
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
@@ -221,6 +225,26 @@ fun SearchScreen(
                     .weight(1f)
                     .testTag("search_input_field")
             )
+
+            if (searchQuery.isNotBlank() && searchMode != SearchMode.ID) {
+                Spacer(modifier = Modifier.width(6.dp))
+                FilledIconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        onSearch(searchQuery)
+                    },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = PixivBlue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("search_submit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "検索を実行"
+                    )
+                }
+            }
 
             if (searchMode != SearchMode.USER && searchMode != SearchMode.ID) {
                 IconButton(
@@ -420,6 +444,70 @@ fun SearchScreen(
                         selectedLabelColor = Color.White
                     )
                 )
+            }
+        }
+
+        if (searchMode != SearchMode.USER &&
+            (filterOptions.regionFilter != RegionFilter.ALL || !filterOptions.safeModeOnly || filterOptions.activeFilterCount > 0)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 2.dp)
+            ) {
+                if (filterOptions.regionFilter != RegionFilter.ALL) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PixivBlue.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "地域: ${filterOptions.regionFilter.shortLabel}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PixivBlue,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (!filterOptions.safeModeOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFDC2626).copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "R-18表示中",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (filterOptions.activeFilterCount > 0) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onUpdateFilter(FilterOptions(safeModeOnly = filterOptions.safeModeOnly))
+                        },
+                        label = {
+                            Text(
+                                text = "フィルター解除 (${filterOptions.activeFilterCount})",
+                                fontSize = 11.sp
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "解除",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("search_clear_filters_chip")
+                    )
+                }
             }
         }
 

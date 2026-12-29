@@ -486,7 +486,8 @@ class MainActivity : ComponentActivity() {
                                         onDismissUpdateBanner = { viewModel.dismissUpdateForSession() },
                                         onSkipUpdateVersion = { viewModel.skipUpdateVersion(it) },
                                         visitedIllustIds = visitedIllustIds,
-                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it }
+                                        onBookmarkWithTags = { bookmarkTagTargetIllust = it },
+                                        onSelectRegion = { viewModel.setRegionFilter(it) }
                                     )
                                 }
 

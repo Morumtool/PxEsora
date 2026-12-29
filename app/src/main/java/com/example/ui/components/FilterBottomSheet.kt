@@ -23,10 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +65,9 @@ import com.example.data.model.BookmarkStatusFilter
 import com.example.data.model.FilterOptions
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PageFilter
+import com.example.data.model.RegionFilter
 import com.example.data.model.SortOrder
+import com.example.data.model.TimeRangeFilter
 import com.example.data.network.MockIllustData
 import com.example.ui.theme.PixivBlue
 import com.example.ui.theme.PixivPink
@@ -77,13 +82,16 @@ fun FilterBottomSheet(
 ) {
     var sortOrder by remember { mutableStateOf(initialFilter.sortOrder) }
     var minBookmarks by remember { mutableIntStateOf(initialFilter.minBookmarks) }
+    var minViews by remember { mutableIntStateOf(initialFilter.minViews) }
     var aspectRatio by remember { mutableStateOf(initialFilter.aspectRatio) }
     var illustType by remember { mutableStateOf(initialFilter.illustType) }
     var pageFilter by remember { mutableStateOf(initialFilter.pageFilter) }
     var aiFilter by remember { mutableStateOf(initialFilter.aiFilter) }
+    var timeRange by remember { mutableStateOf(initialFilter.timeRange) }
     var bookmarkStatus by remember { mutableStateOf(initialFilter.bookmarkStatus) }
     var negativeTags by remember { mutableStateOf(initialFilter.negativeTags) }
     var safeModeOnly by remember { mutableStateOf(initialFilter.safeModeOnly) }
+    var regionFilter by remember { mutableStateOf(initialFilter.regionFilter) }
     var newNegativeTagInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -180,6 +188,90 @@ fun FilterBottomSheet(
                         selected = isSelected,
                         onClick = { minBookmarks = threshold },
                         label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PixivBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 2b. Minimum Views Threshold Section
+            SectionHeader(title = "最低閲覧数", icon = Icons.Default.Visibility)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    0 to "指定なし",
+                    1000 to "1,000+",
+                    5000 to "5,000+",
+                    10000 to "1万+",
+                    50000 to "5万+",
+                    100000 to "10万+"
+                ).forEach { (threshold, label) ->
+                    FilterChip(
+                        selected = minViews == threshold,
+                        onClick = { minViews = threshold },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("filter_min_views_$threshold"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PixivBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 2c. Region / Language Sphere Filter Section
+            SectionHeader(title = "地域・言語圏フィルター", icon = Icons.Default.Public)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                RegionFilter.values().forEach { region ->
+                    val isSelected = regionFilter == region
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { regionFilter = region },
+                        label = {
+                            Text(
+                                text = region.label,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        modifier = Modifier.testTag("filter_region_${region.name.lowercase()}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PixivBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 2d. Time Range Filter Section
+            SectionHeader(title = "投稿期間", icon = Icons.Default.Schedule)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TimeRangeFilter.values().forEach { range ->
+                    FilterChip(
+                        selected = timeRange == range,
+                        onClick = { timeRange = range },
+                        label = { Text(range.label) },
+                        modifier = Modifier.testTag("filter_timerange_${range.name.lowercase()}"),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = PixivBlue,
                             selectedLabelColor = Color.White
@@ -392,14 +484,13 @@ fun FilterBottomSheet(
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 IconButton(
-                                    onClick = { negativeTags = negativeTags - negTag },
-                                    modifier = Modifier.size(24.dp)
+                                    onClick = { negativeTags = negativeTags - negTag }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "削除",
                                         tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -421,12 +512,15 @@ fun FilterBottomSheet(
                     onClick = {
                         sortOrder = SortOrder.POPULARITY_BOOKMARKS
                         minBookmarks = 0
+                        minViews = 0
                         aspectRatio = AspectRatioFilter.ALL
                         illustType = IllustTypeFilter.ALL
                         pageFilter = PageFilter.ALL
                         aiFilter = AiFilter.HIDE_AI
+                        timeRange = TimeRangeFilter.ALL
                         bookmarkStatus = BookmarkStatusFilter.ALL
                         negativeTags = emptySet()
+                        regionFilter = RegionFilter.ALL
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
@@ -441,13 +535,16 @@ fun FilterBottomSheet(
                         val newOptions = initialFilter.copy(
                             sortOrder = sortOrder,
                             minBookmarks = minBookmarks,
+                            minViews = minViews,
                             aspectRatio = aspectRatio,
                             illustType = illustType,
                             pageFilter = pageFilter,
                             aiFilter = aiFilter,
+                            timeRange = timeRange,
                             bookmarkStatus = bookmarkStatus,
                             negativeTags = negativeTags,
-                            safeModeOnly = safeModeOnly
+                            safeModeOnly = safeModeOnly,
+                            regionFilter = regionFilter
                         )
                         onApply(newOptions)
                     },

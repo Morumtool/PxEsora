@@ -25,16 +25,19 @@ import com.example.data.model.BookmarkTagItem
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.IllustComment
+import com.example.data.model.IllustRegionClassifier
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PageFilter
 import com.example.data.model.PagedCommentsResult
 import com.example.data.model.PagedResult
 import com.example.data.model.PagedUserResult
 import com.example.data.model.RankingMode
+import com.example.data.model.RegionFilter
 import com.example.data.model.SaveFilenameFormat
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
 import com.example.data.model.TagSuggestion
+import com.example.data.model.TimeRangeFilter
 import com.example.data.model.TrendingTag
 import com.example.data.model.UserSearchResult
 import com.example.data.network.MockIllustData
@@ -58,6 +61,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 private data class PendingBookmarkOp(
@@ -228,6 +234,49 @@ class PixivRepository(
         return bucket < weight
     }
 
+    fun parsePixivDateMillis(createDate: String): Long? {
+        val raw = createDate.trim()
+        if (raw.isEmpty()) return null
+        val normalizedIso = raw
+            .replace(Regex("""Z$"""), "+0000")
+            .replace(Regex("""([+-]\d{2}):(\d{2})$"""), "$1$2")
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    if (!pattern.endsWith("Z")) {
+                        timeZone = TimeZone.getTimeZone("Asia/Tokyo")
+                    }
+                }.parse(normalizedIso)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun matchesTimeRange(
+        createDate: String,
+        range: TimeRangeFilter,
+        nowMillis: Long
+    ): Boolean {
+        if (range == TimeRangeFilter.ALL) return true
+        val createdAt = parsePixivDateMillis(createDate) ?: return true
+        val maxAgeMs = when (range) {
+            TimeRangeFilter.ALL -> return true
+            TimeRangeFilter.DAY -> 24L * 60L * 60L * 1000L
+            TimeRangeFilter.WEEK -> 7L * 24L * 60L * 60L * 1000L
+            TimeRangeFilter.MONTH -> 30L * 24L * 60L * 60L * 1000L
+            TimeRangeFilter.YEAR -> 365L * 24L * 60L * 60L * 1000L
+        }
+        return (nowMillis - createdAt) <= maxAgeMs
+    }
+
     /**
      * Core popularity sorting and multi-parameter filtering engine.
      */
@@ -241,7 +290,8 @@ class PixivRepository(
         mutedIllustIds: Set<Long> = emptySet(),
         userWeights: Map<Long, Int> = emptyMap(),
         applyUserFrequency: Boolean = true,
-        frequencySeed: Long = 0L
+        frequencySeed: Long = 0L,
+        nowMillis: Long = System.currentTimeMillis()
     ): List<Illust> {
         val filtered = list.filter { illust ->
             if (mutedIllustIds.contains(illust.id)) return@filter false
@@ -283,6 +333,8 @@ class PixivRepository(
             }
 
             if (filter.safeModeOnly && illust.isR18) return@filter false
+            if (!IllustRegionClassifier.matches(illust, filter.regionFilter)) return@filter false
+            if (!matchesTimeRange(illust.createDate, filter.timeRange, nowMillis)) return@filter false
 
             val isBookmarked = illust.isBookmarked || bookmarkedIds.contains(illust.id)
             when (filter.bookmarkStatus) {
@@ -313,6 +365,57 @@ class PixivRepository(
             SortOrder.OLDEST -> withBookmarkFlags.sortedBy { it.createDate }
             SortOrder.BOOKMARK_RATE -> withBookmarkFlags.sortedByDescending { it.bookmarkRatePercent }
         }
+    }
+
+    private suspend fun collectWithRegionSupplement(
+        initialRaw: List<Illust>,
+        initialNextUrl: String?,
+        authHeader: String,
+        filter: FilterOptions,
+        mutedIds: Set<Long>,
+        mutedTags: Set<String>,
+        bookmarkedIds: Set<Long>,
+        mutedWorks: Set<Long>,
+        weights: Map<Long, Int>,
+        frequencySeed: Long,
+        preserveOriginalOrder: Boolean = false,
+        allowExtraPages: Boolean = true,
+        minDesiredCount: Int = 10,
+        maxExtraPages: Int = 2
+    ): Pair<List<Illust>, String?> {
+        val combinedRaw = initialRaw.toMutableList()
+        val seenIds = initialRaw.map { it.id }.toMutableSet()
+        var cursor = initialNextUrl
+
+        var processed = filterAndSort(
+            combinedRaw, filter, mutedIds, mutedTags, bookmarkedIds,
+            preserveOriginalOrder = preserveOriginalOrder,
+            mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+        )
+
+        if (allowExtraPages && filter.regionFilter != RegionFilter.ALL && authHeader.isNotEmpty()) {
+            var pagesFetched = 0
+            while (processed.size < minDesiredCount && !cursor.isNullOrEmpty() && pagesFetched < maxExtraPages) {
+                pagesFetched++
+                val nextResp = runCatching {
+                    PixivNetworkClient.apiService.getNextIllustPage(authHeader = authHeader, nextUrl = cursor!!)
+                }.getOrNull() ?: break
+                if (!nextResp.isSuccessful || nextResp.body() == null) break
+                val nextBody = nextResp.body()!!
+                nextBody.illusts.map { it.toDomain() }.forEach { item ->
+                    if (seenIds.add(item.id)) {
+                        combinedRaw.add(item)
+                    }
+                }
+                cursor = nextBody.nextUrl
+                processed = filterAndSort(
+                    combinedRaw, filter, mutedIds, mutedTags, bookmarkedIds,
+                    preserveOriginalOrder = preserveOriginalOrder,
+                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                )
+            }
+        }
+        return processed to cursor
     }
 
     private suspend fun fetchR18Supplement(
@@ -427,11 +530,20 @@ class PixivRepository(
                 } else {
                     baseList
                 }
-                val processed = filterAndSort(
-                    rawList, filter, mutedIds, mutedTags, bookmarkedIds,
-                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                val (processed, effectiveNextUrl) = collectWithRegionSupplement(
+                    initialRaw = rawList,
+                    initialNextUrl = body.nextUrl,
+                    authHeader = authHeader,
+                    filter = filter,
+                    mutedIds = mutedIds,
+                    mutedTags = mutedTags,
+                    bookmarkedIds = bookmarkedIds,
+                    mutedWorks = mutedWorks,
+                    weights = weights,
+                    frequencySeed = frequencySeed,
+                    allowExtraPages = nextUrl == null
                 )
-                return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+                return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             } else if (r18Extra.isNotEmpty()) {
                 val processed = filterAndSort(
                     r18Extra, filter, mutedIds, mutedTags, bookmarkedIds,
@@ -503,17 +615,20 @@ class PixivRepository(
                 } else {
                     baseList
                 }
-                val processed = filterAndSort(
-                    rawList,
-                    filter.copy(illustType = IllustTypeFilter.ALL),
-                    mutedIds,
-                    mutedTags,
-                    bookmarkedIds,
-                    mutedIllustIds = mutedWorks,
-                    userWeights = weights,
-                    frequencySeed = frequencySeed
+                val (processed, effectiveNextUrl) = collectWithRegionSupplement(
+                    initialRaw = rawList,
+                    initialNextUrl = body.nextUrl,
+                    authHeader = authHeader,
+                    filter = filter.copy(illustType = IllustTypeFilter.ALL),
+                    mutedIds = mutedIds,
+                    mutedTags = mutedTags,
+                    bookmarkedIds = bookmarkedIds,
+                    mutedWorks = mutedWorks,
+                    weights = weights,
+                    frequencySeed = frequencySeed,
+                    allowExtraPages = nextUrl == null
                 )
-                return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+                return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             } else if (r18Extra.isNotEmpty()) {
                 val processed = filterAndSort(
                     r18Extra,
@@ -574,11 +689,20 @@ class PixivRepository(
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
                 val rawList = body.illusts.map { it.toDomain() }
-                val processed = filterAndSort(
-                    rawList, filter, mutedIds, mutedTags, bookmarkedIds,
-                    mutedIllustIds = mutedWorks, userWeights = weights, frequencySeed = frequencySeed
+                val (processed, effectiveNextUrl) = collectWithRegionSupplement(
+                    initialRaw = rawList,
+                    initialNextUrl = body.nextUrl,
+                    authHeader = authHeader,
+                    filter = filter,
+                    mutedIds = mutedIds,
+                    mutedTags = mutedTags,
+                    bookmarkedIds = bookmarkedIds,
+                    mutedWorks = mutedWorks,
+                    weights = weights,
+                    frequencySeed = frequencySeed,
+                    allowExtraPages = nextUrl == null
                 )
-                return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+                return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             }
         } catch (_: Exception) {
         }
@@ -612,18 +736,21 @@ class PixivRepository(
             if (response.isSuccessful && response.body() != null) {
                 val body = response.body()!!
                 val rawList = body.illusts.map { it.toDomain() }
-                val processed = filterAndSort(
-                    rawList,
-                    filter,
-                    mutedIds,
-                    mutedTags,
-                    bookmarkedIds,
+                val (processed, effectiveNextUrl) = collectWithRegionSupplement(
+                    initialRaw = rawList,
+                    initialNextUrl = body.nextUrl,
+                    authHeader = authHeader,
+                    filter = filter,
+                    mutedIds = mutedIds,
+                    mutedTags = mutedTags,
+                    bookmarkedIds = bookmarkedIds,
+                    mutedWorks = mutedWorks,
+                    weights = weights,
+                    frequencySeed = frequencySeed,
                     preserveOriginalOrder = true,
-                    mutedIllustIds = mutedWorks,
-                    userWeights = weights,
-                    frequencySeed = frequencySeed
+                    allowExtraPages = nextUrl == null
                 )
-                return@withContext PagedResult(processed, body.nextUrl, isDemo = false)
+                return@withContext PagedResult(processed, effectiveNextUrl, isDemo = false)
             }
         } catch (_: Exception) {
         }

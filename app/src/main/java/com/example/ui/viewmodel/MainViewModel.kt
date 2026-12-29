@@ -25,9 +25,11 @@ import com.example.data.model.BookmarkToastMode
 import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.IllustComment
+import com.example.data.model.IllustRegionClassifier
 import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PixivUser
 import com.example.data.model.RankingMode
+import com.example.data.model.RegionFilter
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
@@ -919,6 +921,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setRegionFilter(region: RegionFilter) {
+        if (_filterOptions.value.regionFilter == region) return
+        val updated = _filterOptions.value.copy(regionFilter = region)
+        _filterOptions.value = updated
+        viewModelScope.launch {
+            preferencesManager.saveFilterOptions(updated)
+        }
+        scheduleAutoBackup()
+        refreshAllTabs()
+    }
+
     // --- Search Input + Debounced Tag Autocomplete ---
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -1241,8 +1254,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openRandomIllust() {
+        val filter = _filterOptions.value
         val pool = getAllCachedIllusts().filter { illust ->
-            (!_filterOptions.value.safeModeOnly || !illust.isR18)
+            (!filter.safeModeOnly || !illust.isR18) &&
+                IllustRegionClassifier.matches(illust, filter.regionFilter)
         }
         val pick = pool.randomOrNull()
         if (pick != null) {
