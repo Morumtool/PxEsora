@@ -414,7 +414,9 @@ fun RankingScreen(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = Color(0xFFDC2626).copy(alpha = 0.14f),
-                    modifier = Modifier.clickable { onOpenFilter() }
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { onOpenFilter() }
                 ) {
                     Text(
                         text = "R-18表示中",

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import com.example.ui.theme.PixivBlue
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PixivOAuthWebViewDialog(
+    clearCookiesOnStart: Boolean = false,
     onDismiss: () -> Unit,
     onSuccess: (code: String, codeVerifier: String) -> Unit,
     onError: (String) -> Unit
@@ -118,14 +120,17 @@ fun PixivOAuthWebViewDialog(
                         )
                     }
 
-                    // Clear stale cookies if login returns invalid_request
+                    // Clear stale cookies & WebStorage if login returns invalid_request or adding another account
                     IconButton(
                         onClick = {
                             codeHandled = false
                             val cm = CookieManager.getInstance()
                             cm.removeAllCookies {
                                 cm.flush()
+                                runCatching { WebStorage.getInstance().deleteAllData() }
                                 webViewRef?.clearCache(true)
+                                webViewRef?.clearFormData()
+                                webViewRef?.clearHistory()
                                 webViewRef?.loadUrl(loginUrl, extraHeaders)
                             }
                         }
@@ -231,7 +236,18 @@ fun PixivOAuthWebViewDialog(
                                     }
                                 }
 
-                                loadUrl(loginUrl, extraHeaders)
+                                if (clearCookiesOnStart) {
+                                    cookieManager.removeAllCookies {
+                                        cookieManager.flush()
+                                        runCatching { WebStorage.getInstance().deleteAllData() }
+                                        clearCache(true)
+                                        clearFormData()
+                                        clearHistory()
+                                        loadUrl(loginUrl, extraHeaders)
+                                    }
+                                } else {
+                                    loadUrl(loginUrl, extraHeaders)
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize()

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
@@ -76,6 +78,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.Coil
@@ -108,6 +112,7 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.ImageQuality
 import com.example.data.model.PixivUser
 import com.example.data.model.SaveFilenameFormat
+import com.example.data.model.SavedAccountSummary
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
@@ -166,7 +171,10 @@ fun ProfileScreen(
     onRestoreAutoBackup: () -> Unit = {},
     themeConfig: ThemeConfig = ThemeConfig(),
     onUpdateThemeConfig: (ThemeConfig) -> Unit = {},
-    onOpenThemeCustomizer: () -> Unit = {}
+    onOpenThemeCustomizer: () -> Unit = {},
+    savedAccounts: List<SavedAccountSummary> = emptyList(),
+    isSwitchingAccount: Boolean = false,
+    onSwitchAccount: (Long) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -414,10 +422,85 @@ fun ProfileScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.testTag("profile_login_button")
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        tint = PixivBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "アカウント",
+                        text = if (savedAccounts.size >= 2) "切替 (${savedAccounts.size})" else "アカウント",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (savedAccounts.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        .testTag("profile_account_switcher_row")
+                ) {
+                    savedAccounts.forEach { acc ->
+                        val isActive = acc.isActive || acc.user.id == currentUser?.id
+                        FilterChip(
+                            selected = isActive,
+                            enabled = !isSwitchingAccount,
+                            onClick = {
+                                if (!isActive) onSwitchAccount(acc.user.id)
+                            },
+                            leadingIcon = {
+                                if (acc.user.avatarUrl.isNotEmpty()) {
+                                    AsyncImage(
+                                        model = acc.user.avatarUrl,
+                                        contentDescription = acc.user.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = acc.user.name.ifBlank { "@${acc.user.account}" },
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PixivBlue,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("profile_switch_account_${acc.user.id}")
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenLoginDialog,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.PersonAdd,
+                                contentDescription = null,
+                                tint = PixivBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("追加・管理", fontSize = 11.sp) },
+                        modifier = Modifier.testTag("profile_add_account_chip")
                     )
                 }
             }
@@ -437,19 +520,28 @@ fun ProfileScreen(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onOpenMyWorks() }
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenMyWorks() }
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text("${accountStats.totalIllusts + accountStats.totalManga}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PixivBlue)
                         Text("投稿作品", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onOpenFollowing() }
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenFollowing() }
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text("${accountStats.totalFollowUsers}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PixivBlue)
                         Text("フォロー中", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
                         Text("${accountStats.totalPublicBookmarks}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PixivBlue)
                         Text("公開ブクマ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

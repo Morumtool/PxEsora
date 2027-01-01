@@ -30,6 +30,7 @@ import com.example.data.model.IllustTypeFilter
 import com.example.data.model.PixivUser
 import com.example.data.model.RankingMode
 import com.example.data.model.RegionFilter
+import com.example.data.model.SavedAccountSummary
 import com.example.data.model.SearchMode
 import com.example.data.model.SearchTarget
 import com.example.data.model.SortOrder
@@ -115,8 +116,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeFeedMode = MutableStateFlow(HomeFeedMode.RECOMMENDED)
     val homeFeedMode: StateFlow<HomeFeedMode> = _homeFeedMode.asStateFlow()
 
-    // Current logged-in Pixiv user & session readiness
+    // Current logged-in Pixiv user, saved accounts & session readiness
     val currentUser: StateFlow<PixivUser?> = authManager.currentUser
+    val savedAccounts: StateFlow<List<SavedAccountSummary>> = authManager.savedAccounts
     val isSessionLoaded: StateFlow<Boolean> = authManager.isSessionLoaded
 
     // GitHub Releases non-intrusive update check state
@@ -246,6 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val accountStats: StateFlow<AccountProfileStats?> = _accountStats.asStateFlow()
 
     private var accountMutesSyncedForUserId: Long = 0L
+    private var lastLoadedUserId: Long = 0L
 
     // Pagination cursors
     private var homeNextUrl: String? = null
@@ -265,9 +268,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var loadHomeJob: Job? = null
     private var loadRankingJob: Job? = null
     private var searchJob: Job? = null
+    private var refreshAllJob: Job? = null
     private var homeLoadSeq = 0L
     private var rankingLoadSeq = 0L
     private var searchLoadSeq = 0L
+
+    private val _isSwitchingAccount = MutableStateFlow(false)
+    val isSwitchingAccount: StateFlow<Boolean> = _isSwitchingAccount.asStateFlow()
 
     // Selected Illust & Author detail overlays
     private val _selectedIllust = MutableStateFlow<Illust?>(null)
@@ -401,6 +408,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             when (savedSettings.startTab) {
                 StartTabOption.HOME -> _currentTab.value = AppTab.HOME
+                StartTabOption.FOLLOWING -> {
+                    _currentTab.value = AppTab.HOME
+                    _homeFeedMode.value = HomeFeedMode.FOLLOWING
+                }
                 StartTabOption.RANKING -> _currentTab.value = AppTab.RANKING
                 StartTabOption.MANGA -> {
                     _currentTab.value = AppTab.HOME
@@ -477,26 +488,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshAllTabs() {
-        frequencySeed = System.currentTimeMillis()
-        loadHome()
-        loadRankings()
-        loadTrendingTags()
-        if (authManager.isUserLoggedIn()) {
-            loadBookmarks()
-            loadBookmarkTags()
-            loadAccountHistory()
-            loadFollowingUsers()
-            loadAccountProfileStats()
+        refreshAllJob?.cancel()
+        refreshAllJob = viewModelScope.launch {
+            frequencySeed = System.currentTimeMillis()
             val uid = authManager.getCurrentUserId()
-            if (uid > 0L && accountMutesSyncedForUserId != uid) {
-                accountMutesSyncedForUserId = uid
-                syncAccountMutes(showToast = false)
+            if (lastLoadedUserId != 0L && uid != lastLoadedUserId) {
+                clearAccountState(clearFeeds = true)
+                repository.clearLocalBookmarks()
             }
-        } else {
-            clearAccountState()
-        }
-        if (_hasSearched.value) {
-            executeSearch(_searchQuery.value, recordHistory = false)
+            lastLoadedUserId = uid
+            loadHome()
+            loadRankings()
+            loadTrendingTags()
+            if (authManager.isUserLoggedIn()) {
+                loadBookmarks()
+                loadBookmarkTags()
+                loadAccountHistory()
+                loadFollowingUsers()
+                loadAccountProfileStats()
+                if (uid > 0L && accountMutesSyncedForUserId != uid) {
+                    accountMutesSyncedForUserId = uid
+                    syncAccountMutes(showToast = false)
+                }
+            } else {
+                clearAccountState(clearFeeds = true)
+                repository.clearLocalBookmarks()
+            }
+            if (_hasSearched.value) {
+                executeSearch(_searchQuery.value, recordHistory = false)
+            }
         }
     }
 
@@ -513,7 +533,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncAccountMutes(showToast = true)
     }
 
-    private fun clearAccountState() {
+    private fun clearAccountState(clearFeeds: Boolean = false) {
+        repository.clearPendingBookmarks()
         _cloudBookmarks.value = emptyList()
         _bookmarkTags.value = emptyList()
         _selectedBookmarkTag.value = null
@@ -522,6 +543,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _accountStats.value = null
         _followedAuthorIds.value = emptySet()
         accountMutesSyncedForUserId = 0L
+        bookmarksNextUrl = null
+        accountHistoryNextUrl = null
+        followingNextUrl = null
+        isLoadingMoreBookmarks = false
+        isLoadingMoreHistory = false
+        isLoadingMoreFollowing = false
+        if (clearFeeds) {
+            loadHomeJob?.cancel()
+            loadRankingJob?.cancel()
+            searchJob?.cancel()
+            illustCache.clear()
+            _homeIllusts.value = emptyList()
+            _rankingIllusts.value = emptyList()
+            _searchIllusts.value = emptyList()
+            _userSearchResults.value = emptyList()
+            _selectedIllust.value = null
+            _detailBrowseQueue.value = emptyList()
+            _relatedIllusts.value = emptyList()
+            _illustComments.value = emptyList()
+            _isLoadingComments.value = false
+            _commentsHasMore.value = false
+            commentsNextUrl = null
+            _selectedAuthor.value = null
+            _authorRawIllusts.value = emptyList()
+            _authorIllusts.value = emptyList()
+            _authorTopTags.value = emptyList()
+            _authorLoadedCount.value = 0
+            _authorHasMore.value = false
+            _isLoadingAuthor.value = false
+            _isLoadingMoreAuthor.value = false
+            authorIllustNextUrl = null
+            authorMangaNextUrl = null
+            homeNextUrl = null
+            rankingNextUrl = null
+            searchNextUrl = null
+            userSearchNextUrl = null
+            isLoadingMoreHome = false
+            isLoadingMoreRanking = false
+            isLoadingMoreSearch = false
+            isLoadingMoreUsers = false
+        }
     }
 
     fun setTab(tab: AppTab) {
@@ -2189,11 +2251,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage(text, isError, replacePrevious = true)
     }
 
+    fun switchAccount(userId: Long) {
+        if (_isSwitchingAccount.value || currentUser.value?.id == userId) return
+        viewModelScope.launch {
+            _isSwitchingAccount.value = true
+            try {
+                val targetName = savedAccounts.value.find { it.user.id == userId }?.user?.name ?: "アカウント"
+                emitMessage("「$targetName」に切り替え中...")
+                val result = authManager.switchAccount(userId)
+                result.onSuccess { user ->
+                    emitMessage("「${user.name}」に切り替えました")
+                }.onFailure { e ->
+                    emitMessage("アカウント切替失敗: ${e.message}", true)
+                }
+            } finally {
+                _isSwitchingAccount.value = false
+            }
+        }
+    }
+
+    fun removeSavedAccount(userId: Long) {
+        if (_isSwitchingAccount.value) return
+        viewModelScope.launch {
+            _isSwitchingAccount.value = true
+            try {
+                val wasActive = currentUser.value?.id == userId
+                val removedName = savedAccounts.value.find { it.user.id == userId }?.user?.name ?: "アカウント"
+                val result = authManager.removeAccount(userId)
+                result.onSuccess { nextUser ->
+                    if (wasActive) {
+                        if (nextUser != null) {
+                            // authManager.removeAccount already switched to nextUser and triggered refreshAllTabs()
+                            emitMessage("「$removedName」からログアウトし、「${nextUser.name}」に切り替えました")
+                        } else {
+                            refreshAllJob?.cancel()
+                            clearAccountState(clearFeeds = true)
+                            lastLoadedUserId = 0L
+                            repository.clearLocalBookmarks()
+                            emitMessage("「$removedName」からログアウトしました")
+                        }
+                    } else {
+                        emitMessage("「$removedName」を削除しました")
+                    }
+                }.onFailure { e ->
+                    emitMessage("削除失敗: ${e.message}", true)
+                }
+            } finally {
+                _isSwitchingAccount.value = false
+            }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
-            clearAccountState()
+            refreshAllJob?.cancel()
+            clearAccountState(clearFeeds = true)
+            lastLoadedUserId = 0L
+            repository.clearLocalBookmarks()
             authManager.logout()
-            emitMessage("ログアウトしました")
+            emitMessage("すべてのアカウントからログアウトしました")
         }
     }
 }

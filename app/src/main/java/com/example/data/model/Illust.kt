@@ -64,6 +64,12 @@ data class PixivUser(
     val isGuest: Boolean = false
 )
 
+data class SavedAccountSummary(
+    val user: PixivUser,
+    val lastUsedAt: Long = 0L,
+    val isActive: Boolean = false
+)
+
 data class PagedResult(
     val illusts: List<Illust>,
     val nextUrl: String? = null,

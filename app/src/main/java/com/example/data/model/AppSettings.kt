@@ -20,6 +20,7 @@ enum class SaveFilenameFormat(val label: String, val example: String) {
 
 enum class StartTabOption(val label: String, val key: String) {
     HOME("ホーム", "home"),
+    FOLLOWING("フォロー新着", "following"),
     RANKING("ランキング", "ranking"),
     MANGA("マンガ", "manga"),
     SEARCH("検索", "search"),
@@ -38,7 +39,8 @@ enum class BookmarkSortOrder(val label: String) {
     ADDED_ORDER("追加順"),
     POPULARITY("人気順"),
     NEWEST("新着順"),
-    MANGA_ONLY("マンガのみ")
+    MANGA_ONLY("マンガのみ"),
+    UGOIRA_ONLY("うごイラのみ")
 }
 
 data class AppSettings(

@@ -11,6 +11,7 @@ import com.example.data.model.SortOrder
 import com.example.data.network.MockIllustData
 import com.example.data.network.PixivAuthManager
 import com.example.data.repository.PixivRepository
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -603,5 +604,119 @@ class ExampleRobolectricTest {
 
         prefs.resetAll()
     }
+
+    @Test
+    fun `auth manager supports multi-account switching, per-account removal, and full logout`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val authManager = PixivAuthManager(context)
+        authManager.isSessionLoaded.first { it }
+        authManager.logout()
+
+        val accountA = com.example.data.model.PixivUser(
+            id = 1001L,
+            name = "MainCreator",
+            account = "main_creator",
+            avatarUrl = ""
+        )
+        val accountB = com.example.data.model.PixivUser(
+            id = 2002L,
+            name = "SubAccount",
+            account = "sub_acc",
+            avatarUrl = "",
+            isPremium = true
+        )
+
+        authManager.saveAuthSession("token_a", "refresh_a", accountA, bumpAuthVersion = true)
+        assertEquals(1001L, authManager.getCurrentUserId())
+        assertEquals(1, authManager.savedAccounts.value.size)
+
+        authManager.saveAuthSession("token_b", "refresh_b", accountB, bumpAuthVersion = true)
+        assertEquals(2002L, authManager.getCurrentUserId())
+        assertEquals("Bearer token_b", authManager.getAuthHeader())
+        assertEquals(2, authManager.savedAccounts.value.size)
+        assertTrue(authManager.savedAccounts.value.first().isActive)
+        assertEquals(2002L, authManager.savedAccounts.value.first().user.id)
+
+        // Switch back to Account A
+        val switchRes = authManager.switchAccount(1001L, skipNetworkRefresh = true)
+        assertTrue(switchRes.isSuccess)
+        assertEquals(1001L, authManager.getCurrentUserId())
+        assertEquals("Bearer token_a", authManager.getAuthHeader())
+        assertEquals(1001L, authManager.savedAccounts.value.first { it.isActive }.user.id)
+
+        // Remove active Account A -> automatically falls back to Account B
+        val removeRes = authManager.removeAccount(1001L, skipNetworkRefresh = true)
+        assertTrue(removeRes.isSuccess)
+        assertEquals(2002L, removeRes.getOrNull()?.id)
+        assertEquals(2002L, authManager.getCurrentUserId())
+        assertEquals(1, authManager.savedAccounts.value.size)
+
+        // Remove remaining Account B -> logs out completely
+        val removeLastRes = authManager.removeAccount(2002L, skipNetworkRefresh = true)
+        assertTrue(removeLastRes.isSuccess)
+        assertEquals(null, removeLastRes.getOrNull())
+        assertFalse(authManager.isUserLoggedIn())
+        assertTrue(authManager.savedAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun `start tab FOLLOWING and bookmark UGOIRA_ONLY options persist and work`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.AppPreferencesManager(context)
+        prefs.resetAll()
+
+        val settings = com.example.data.model.AppSettings(
+            startTab = com.example.data.model.StartTabOption.FOLLOWING
+        )
+        prefs.saveAppSettings(settings)
+        val reloaded = prefs.loadAppSettings()
+        assertEquals(com.example.data.model.StartTabOption.FOLLOWING, reloaded.startTab)
+        assertEquals("うごイラのみ", com.example.data.model.BookmarkSortOrder.UGOIRA_ONLY.label)
+
+        prefs.resetAll()
+    }
+
+    @Test
+    fun `clearLocalBookmarks removes previous account bookmark cache cleanly`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val authManager = PixivAuthManager(context)
+        val database = AppDatabase.getInstance(context)
+        val repository = PixivRepository(context, authManager, database)
+
+        repository.clearLocalBookmarks()
+        val sampleIllust = MockIllustData.sampleIllusts.first()
+        repository.toggleBookmark(sampleIllust.copy(isBookmarked = false))
+        assertTrue(database.bookmarkDao().getAllBookmarks().first().isNotEmpty())
+
+        repository.clearLocalBookmarks()
+        val remaining = database.bookmarkDao().getAllBookmarks().first()
+        assertTrue(remaining.isEmpty())
+    }
+
+    @Test
+    fun `auth manager skips network refresh when current token already differs from failed token`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val authManager = PixivAuthManager(context)
+        authManager.isSessionLoaded.first { it }
+
+        val user = com.example.data.model.PixivUser(
+            id = 3003L,
+            name = "TokenTester",
+            account = "token_tester",
+            avatarUrl = ""
+        )
+        authManager.saveAuthSession("fresh_token_123", "", user, bumpAuthVersion = false)
+
+        // Already rotated token short-circuits without hitting OAuth network
+        val resolved = authManager.refreshCurrentSessionIfStale("Bearer stale_old_token")
+        assertEquals("Bearer fresh_token_123", resolved)
+
+        // Empty refresh token fails gracefully without crashing
+        val missingRefresh = authManager.refreshCurrentSessionIfStale("Bearer fresh_token_123")
+        assertEquals(null, missingRefresh)
+
+        authManager.logout()
+    }
 }
+
 

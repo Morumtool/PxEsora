@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +51,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -73,6 +77,7 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.Illust
 import com.example.data.model.PixivUser
 import com.example.data.model.RegionFilter
+import com.example.data.model.SavedAccountSummary
 import com.example.data.model.SortOrder
 import com.example.data.update.UpdateInfo
 import com.example.ui.components.IllustCard
@@ -116,11 +121,15 @@ fun HomeScreen(
     onSkipUpdateVersion: (String) -> Unit = {},
     visitedIllustIds: Set<Long> = emptySet(),
     onBookmarkWithTags: ((Illust) -> Unit)? = null,
-    onSelectRegion: (RegionFilter) -> Unit = {}
+    onSelectRegion: (RegionFilter) -> Unit = {},
+    savedAccounts: List<SavedAccountSummary> = emptyList(),
+    onSwitchAccount: (Long) -> Unit = {},
+    isSwitchingAccount: Boolean = false
 ) {
     val gridState = rememberLazyStaggeredGridState()
     val coroutineScope = rememberCoroutineScope()
     var showRegionMenu by remember { mutableStateOf(false) }
+    var showAccountMenu by remember { mutableStateOf(false) }
 
     val showScrollToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
@@ -148,7 +157,13 @@ fun HomeScreen(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable { onOpenLogin() }
+                    .padding(end = 8.dp)
+            ) {
                 Text(
                     text = "PxEsora",
                     style = MaterialTheme.typography.titleLarge,
@@ -211,17 +226,91 @@ fun HomeScreen(
                     }
                 }
 
-                IconButton(onClick = onOpenLogin, modifier = Modifier.testTag("home_login_button")) {
-                    if (!currentUser?.avatarUrl.isNullOrEmpty()) {
-                        AsyncImage(
-                            model = currentUser?.avatarUrl,
-                            contentDescription = currentUser?.name ?: "アカウント",
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
+                Box {
+                    IconButton(
+                        onClick = {
+                            if (savedAccounts.size >= 2) {
+                                showAccountMenu = true
+                            } else {
+                                onOpenLogin()
+                            }
+                        },
+                        modifier = Modifier.testTag("home_login_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (savedAccounts.size >= 2) {
+                                    Badge(containerColor = PixivBlue) {
+                                        Text(savedAccounts.size.toString())
+                                    }
+                                }
+                            }
+                        ) {
+                            if (!currentUser?.avatarUrl.isNullOrEmpty()) {
+                                AsyncImage(
+                                    model = currentUser?.avatarUrl,
+                                    contentDescription = currentUser?.name ?: "アカウント切替",
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Icon(Icons.Default.AccountCircle, contentDescription = "アカウント切替", tint = PixivBlue)
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showAccountMenu,
+                        onDismissRequest = { showAccountMenu = false }
+                    ) {
+                        savedAccounts.forEach { entry ->
+                            val isActive = entry.isActive || entry.user.id == currentUser?.id
+                            DropdownMenuItem(
+                                enabled = !isSwitchingAccount,
+                                text = {
+                                    Text(
+                                        text = entry.user.name.ifBlank { "@${entry.user.account}" },
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                leadingIcon = {
+                                    if (isActive) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = PixivBlue)
+                                    } else if (entry.user.avatarUrl.isNotEmpty()) {
+                                        AsyncImage(
+                                            model = entry.user.avatarUrl,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.AccountCircle, contentDescription = null)
+                                    }
+                                },
+                                onClick = {
+                                    showAccountMenu = false
+                                    if (!isActive) {
+                                        onSwitchAccount(entry.user.id)
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_quick_switch_${entry.user.id}")
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("アカウント管理・追加", fontSize = 13.sp, color = PixivBlue, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = {
+                                Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = PixivBlue)
+                            },
+                            onClick = {
+                                showAccountMenu = false
+                                onOpenLogin()
+                            },
+                            modifier = Modifier.testTag("home_open_account_manager")
                         )
-                    } else {
-                        Icon(Icons.Default.AccountCircle, contentDescription = "アカウント", tint = PixivBlue)
                     }
                 }
             }
@@ -364,7 +453,9 @@ fun HomeScreen(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = Color(0xFFDC2626).copy(alpha = 0.14f),
-                    modifier = Modifier.clickable { onOpenFilter() }
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { onOpenFilter() }
                 ) {
                     Text(
                         text = "R-18表示中",
@@ -382,6 +473,7 @@ fun HomeScreen(
                     color = PixivBlue,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clickable { onOpenFilter() }
                         .padding(horizontal = 6.dp)
                 )

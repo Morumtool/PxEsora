@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Badge
@@ -71,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -159,6 +161,7 @@ fun SearchScreen(
     val userListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var showRegionMenu by remember { mutableStateOf(false) }
+    var showMinBookmarksMenu by remember { mutableStateOf(false) }
 
     val showScrollToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
@@ -530,6 +533,65 @@ fun SearchScreen(
                         }
                     }
                 }
+                Box {
+                    val isMinBmActive = filterOptions.minBookmarks > 0
+                    val bookmarkPresets = remember { listOf(0, 100, 500, 1000, 5000, 10000) }
+                    FilterChip(
+                        selected = isMinBmActive,
+                        onClick = { showMinBookmarksMenu = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = if (isMinBmActive) Color.White else PixivGold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (isMinBmActive) "${filterOptions.minBookmarks}+users" else "ブクマ数",
+                                fontSize = 11.sp
+                            )
+                        },
+                        modifier = Modifier.testTag("search_min_bookmarks_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PixivBlue,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White,
+                            selectedTrailingIconColor = Color.White
+                        )
+                    )
+                    DropdownMenu(
+                        expanded = showMinBookmarksMenu,
+                        onDismissRequest = { showMinBookmarksMenu = false }
+                    ) {
+                        bookmarkPresets.forEach { threshold ->
+                            val label = if (threshold == 0) "指定なし (すべて)" else "${threshold}users入り以上"
+                            DropdownMenuItem(
+                                text = { Text(label, fontSize = 13.sp) },
+                                leadingIcon = {
+                                    if (filterOptions.minBookmarks == threshold) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = PixivBlue)
+                                    } else {
+                                        Icon(Icons.Default.Star, contentDescription = null, tint = PixivGold)
+                                    }
+                                },
+                                onClick = {
+                                    showMinBookmarksMenu = false
+                                    onUpdateFilter(filterOptions.copy(minBookmarks = threshold))
+                                },
+                                modifier = Modifier.testTag("search_min_bookmarks_option_$threshold")
+                            )
+                        }
+                    }
+                }
                 if (!filterOptions.safeModeOnly) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -846,6 +908,7 @@ private fun VisualTagTile(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
+                    .minimumInteractiveComponentSize()
                     .size(22.dp)
                     .clickable { onDelete() }
             ) {
@@ -948,7 +1011,9 @@ private fun UserSearchCard(
                         ),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
                     ) {
                         Text(
                             text = if (isFollowed) "フォロー中" else "フォロー",

@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
                 val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
                 val homeFeedMode by viewModel.homeFeedMode.collectAsStateWithLifecycle()
                 val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+                val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
+                val isSwitchingAccount by viewModel.isSwitchingAccount.collectAsStateWithLifecycle()
                 val isSessionLoaded by viewModel.isSessionLoaded.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
                 val downloadUpdateState by viewModel.downloadUpdateState.collectAsStateWithLifecycle()
@@ -202,6 +204,7 @@ class MainActivity : ComponentActivity() {
                 var showMuteDialog by remember { mutableStateOf(false) }
                 var showLoginDialog by remember { mutableStateOf(false) }
                 var showOAuthWebDialog by remember { mutableStateOf(false) }
+                var oauthClearCookiesOnStart by remember { mutableStateOf(false) }
                 var showHistoryDialog by remember { mutableStateOf(false) }
                 var showFollowingDialog by remember { mutableStateOf(false) }
                 var showThemeCustomizer by remember { mutableStateOf(false) }
@@ -315,6 +318,7 @@ class MainActivity : ComponentActivity() {
 
                 val isLoggedIn = currentUser != null
                 val mutedUserIdSet = remember(mutedUsers) { mutedUsers.map { it.userId }.toSet() }
+                val mutedIllustIdSet = remember(mutedIllusts) { mutedIllusts.map { it.illustId }.toSet() }
 
                 // Latest-wins Snackbar listener with Undo action support
                 LaunchedEffect(Unit) {
@@ -359,6 +363,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onStartOAuthWebLogin = {
+                                    oauthClearCookiesOnStart = false
                                     showOAuthWebDialog = true
                                 },
                                 onLoginWithToken = { token ->
@@ -487,7 +492,10 @@ class MainActivity : ComponentActivity() {
                                         onSkipUpdateVersion = { viewModel.skipUpdateVersion(it) },
                                         visitedIllustIds = visitedIllustIds,
                                         onBookmarkWithTags = { bookmarkTagTargetIllust = it },
-                                        onSelectRegion = { viewModel.setRegionFilter(it) }
+                                        onSelectRegion = { viewModel.setRegionFilter(it) },
+                                        savedAccounts = savedAccounts,
+                                        onSwitchAccount = { viewModel.switchAccount(it) },
+                                        isSwitchingAccount = isSwitchingAccount
                                     )
                                 }
 
@@ -573,6 +581,8 @@ class MainActivity : ComponentActivity() {
                                         localBookmarks = localBookmarks,
                                         allIllusts = viewModel.getAllCachedIllusts(),
                                         mutedUserIds = mutedUserIdSet,
+                                        mutedIllustIds = mutedIllustIdSet,
+                                        strictRegionFilter = filterOptions.strictRegionFilter,
                                         appSettings = appSettings,
                                         isLoading = isLoadingBookmarks,
                                         onSelectMode = { viewModel.setBookmarkMode(it) },
@@ -584,7 +594,9 @@ class MainActivity : ComponentActivity() {
                                             viewModel.loadBookmarkTags()
                                         },
                                         onLoadMore = { viewModel.loadMoreBookmarks() },
-                                        onSelectIllust = { viewModel.openIllustDetail(it, sourceList = cloudBookmarks) },
+                                        onSelectIllust = { selected, visibleList ->
+                                            viewModel.openIllustDetail(selected, sourceList = visibleList)
+                                        },
                                         onBookmarkToggle = { viewModel.toggleBookmark(it) },
                                         onMuteAuthor = { viewModel.muteUser(it) },
                                         onDownload = { viewModel.downloadImage(it) },
@@ -665,7 +677,10 @@ class MainActivity : ComponentActivity() {
                                         onRestoreAutoBackup = { viewModel.restoreFromLatestAutoBackup() },
                                         themeConfig = themeConfig,
                                         onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
-                                        onOpenThemeCustomizer = { showThemeCustomizer = true }
+                                        onOpenThemeCustomizer = { showThemeCustomizer = true },
+                                        savedAccounts = savedAccounts,
+                                        isSwitchingAccount = isSwitchingAccount,
+                                        onSwitchAccount = { viewModel.switchAccount(it) }
                                     )
                                 }
                             }
@@ -826,15 +841,21 @@ class MainActivity : ComponentActivity() {
                     if (showLoginDialog) {
                         PixivLoginDialog(
                             currentUser = currentUser,
+                            savedAccounts = savedAccounts,
+                            isSwitchingAccount = isSwitchingAccount,
                             onDismiss = { showLoginDialog = false },
+                            onSwitchAccount = { viewModel.switchAccount(it) },
+                            onRemoveAccount = { viewModel.removeSavedAccount(it) },
                             onStartBrowserLogin = {
                                 showLoginDialog = false
                                 launchExternalBrowserLogin {
+                                    oauthClearCookiesOnStart = isLoggedIn
                                     showOAuthWebDialog = true
                                 }
                             },
                             onStartOAuthWebLogin = {
                                 showLoginDialog = false
+                                oauthClearCookiesOnStart = isLoggedIn
                                 showOAuthWebDialog = true
                             },
                             onLoginWithToken = { refreshToken ->
@@ -851,6 +872,7 @@ class MainActivity : ComponentActivity() {
 
                     if (showOAuthWebDialog) {
                         PixivOAuthWebViewDialog(
+                            clearCookiesOnStart = oauthClearCookiesOnStart,
                             onDismiss = { showOAuthWebDialog = false },
                             onSuccess = { code, codeVerifier ->
                                 showOAuthWebDialog = false

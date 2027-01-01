@@ -20,13 +20,18 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,8 +48,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +65,8 @@ import com.example.data.model.Author
 import com.example.data.model.BookmarkSortOrder
 import com.example.data.model.BookmarkTagItem
 import com.example.data.model.Illust
+import com.example.data.model.IllustRegionClassifier
+import com.example.data.model.RegionFilter
 import com.example.ui.components.IllustCard
 import com.example.ui.theme.LocalPxThemeExtras
 import com.example.ui.theme.PixivBlue
@@ -78,6 +87,8 @@ fun BookmarksScreen(
     localBookmarks: List<LocalBookmarkEntity>,
     allIllusts: List<Illust>,
     mutedUserIds: Set<Long>,
+    mutedIllustIds: Set<Long> = emptySet(),
+    strictRegionFilter: Boolean = false,
     appSettings: AppSettings,
     isLoading: Boolean,
     onSelectMode: (BookmarkTabMode) -> Unit,
@@ -86,7 +97,7 @@ fun BookmarksScreen(
     onFilterQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
-    onSelectIllust: (Illust) -> Unit,
+    onSelectIllust: (Illust, List<Illust>) -> Unit,
     onBookmarkToggle: (Illust) -> Unit,
     onMuteAuthor: (Author) -> Unit,
     onDownload: (Illust) -> Unit,
@@ -98,6 +109,8 @@ fun BookmarksScreen(
 ) {
     val gridState = rememberLazyStaggeredGridState()
     val coroutineScope = rememberCoroutineScope()
+    var selectedRegion by remember { mutableStateOf(RegionFilter.ALL) }
+    var showRegionMenu by remember { mutableStateOf(false) }
 
     val showScrollToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
@@ -124,10 +137,24 @@ fun BookmarksScreen(
         allIllusts.filter { ids.contains(it.id) }.map { it.copy(isBookmarked = true) }
     }
 
-    val displayIllusts = remember(rawIllusts, bookmarkFilterQuery, bookmarkSortOrder, appSettings.autoHideMutedInBookmarks, mutedUserIds) {
+    val displayIllusts = remember(
+        rawIllusts,
+        bookmarkFilterQuery,
+        bookmarkSortOrder,
+        selectedRegion,
+        strictRegionFilter,
+        appSettings.autoHideMutedInBookmarks,
+        mutedUserIds,
+        mutedIllustIds
+    ) {
         val q = bookmarkFilterQuery.trim()
         val filtered = rawIllusts.filter { illust ->
-            if (appSettings.autoHideMutedInBookmarks && mutedUserIds.contains(illust.author.id)) return@filter false
+            if (appSettings.autoHideMutedInBookmarks && (mutedUserIds.contains(illust.author.id) || mutedIllustIds.contains(illust.id))) {
+                return@filter false
+            }
+            if (selectedRegion != RegionFilter.ALL && !IllustRegionClassifier.matches(illust, selectedRegion, strictJapan = strictRegionFilter)) {
+                return@filter false
+            }
             if (q.isNotEmpty()) {
                 val match = illust.title.contains(q, ignoreCase = true) ||
                     illust.author.name.contains(q, ignoreCase = true) ||
@@ -137,12 +164,15 @@ fun BookmarksScreen(
             if (bookmarkSortOrder == BookmarkSortOrder.MANGA_ONLY && illust.type != "manga" && illust.pageCount <= 1) {
                 return@filter false
             }
+            if (bookmarkSortOrder == BookmarkSortOrder.UGOIRA_ONLY && illust.type != "ugoira") {
+                return@filter false
+            }
             true
         }
         when (bookmarkSortOrder) {
             BookmarkSortOrder.POPULARITY -> filtered.sortedByDescending { it.totalBookmarks }
             BookmarkSortOrder.NEWEST -> filtered.sortedByDescending { it.createDate }
-            BookmarkSortOrder.ADDED_ORDER, BookmarkSortOrder.MANGA_ONLY -> filtered
+            BookmarkSortOrder.ADDED_ORDER, BookmarkSortOrder.MANGA_ONLY, BookmarkSortOrder.UGOIRA_ONLY -> filtered
         }
     }
 
@@ -179,7 +209,7 @@ fun BookmarksScreen(
 
             if (displayIllusts.isNotEmpty()) {
                 IconButton(
-                    onClick = { onSelectIllust(displayIllusts.random()) },
+                    onClick = { onSelectIllust(displayIllusts.random(), displayIllusts) },
                     modifier = Modifier.testTag("bookmarks_random_button")
                 ) {
                     Icon(
@@ -262,11 +292,68 @@ fun BookmarksScreen(
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 2.dp)
         ) {
+            Box {
+                val isRegionActive = selectedRegion != RegionFilter.ALL
+                FilterChip(
+                    selected = isRegionActive,
+                    onClick = { showRegionMenu = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (isRegionActive) selectedRegion.shortLabel else "全地域",
+                            fontSize = 11.sp
+                        )
+                    },
+                    modifier = Modifier.testTag("bookmarks_region_filter_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PixivBlue,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        selectedTrailingIconColor = Color.White
+                    )
+                )
+                DropdownMenu(
+                    expanded = showRegionMenu,
+                    onDismissRequest = { showRegionMenu = false }
+                ) {
+                    RegionFilter.values().forEach { region ->
+                        DropdownMenuItem(
+                            text = { Text(region.label, fontSize = 13.sp) },
+                            leadingIcon = {
+                                if (selectedRegion == region) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = PixivBlue)
+                                } else {
+                                    Icon(Icons.Default.Public, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                showRegionMenu = false
+                                selectedRegion = region
+                            },
+                            modifier = Modifier.testTag("bookmarks_region_option_${region.name.lowercase()}")
+                        )
+                    }
+                }
+            }
             BookmarkSortOrder.values().forEach { order ->
                 val selected = bookmarkSortOrder == order
                 FilterChip(
@@ -335,7 +422,7 @@ fun BookmarksScreen(
                                 imageQuality = appSettings.imageQuality,
                                 hapticEnabled = appSettings.hapticFeedback,
                                 isVisited = appSettings.showVisitedBadge && visitedIllustIds.contains(illust.id),
-                                onClick = { onSelectIllust(illust) },
+                                onClick = { onSelectIllust(illust, displayIllusts) },
                                 onBookmarkToggle = { onBookmarkToggle(illust) },
                                 onBookmarkWithTags = onBookmarkWithTags?.let { cb -> { cb(illust) } },
                                 onMuteAuthor = { onMuteAuthor(illust.author) },

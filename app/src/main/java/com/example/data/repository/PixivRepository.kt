@@ -213,6 +213,12 @@ class PixivRepository(
         bookmarkTrigger.trySend(Unit)
     }
 
+    fun clearPendingBookmarks() {
+        pendingBookmarks.clear()
+        _bookmarkQueueCount.value = 0
+        _bookmarkCooldownActive.value = false
+    }
+
     /**
      * Deterministic per-refresh-seed appearance probability check.
      * Prevents UI flickering while still lowering the author's appearance rate across refreshes.
@@ -1597,6 +1603,10 @@ class PixivRepository(
         bookmarkDao.removeBookmark(illust.id)
         enqueueBookmarkSync(illust.id, add = false, restrict = "public")
         false
+    }
+
+    suspend fun clearLocalBookmarks() = withContext(Dispatchers.IO) {
+        bookmarkDao.clearAllBookmarks()
     }
 
     // --- Search History ---

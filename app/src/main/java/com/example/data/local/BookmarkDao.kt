@@ -26,6 +26,9 @@ interface BookmarkDao {
     @Query("DELETE FROM local_bookmarks WHERE illustId = :illustId")
     suspend fun removeBookmark(illustId: Long)
 
+    @Query("DELETE FROM local_bookmarks")
+    suspend fun clearAllBookmarks()
+
     @Query("SELECT COUNT(*) FROM local_bookmarks")
     fun getBookmarksCount(): Flow<Int>
 }
